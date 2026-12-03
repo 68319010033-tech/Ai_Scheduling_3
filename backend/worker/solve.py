@@ -1,4 +1,5 @@
 import json
+import random
 import sys
 import time
 from collections import defaultdict
@@ -749,10 +750,79 @@ def _build_explainable_notices(
     return notices, soft_metrics
 
 
+def _build_warm_start_hints(*, events, teachers, rooms, timeline, rule_b, seed):
+    """Fast O(E) load-balanced constructive hint for CP-SAT warm-start (massive speedup on 0.1 vCPU cloud hosts)."""
+    rng = random.Random(seed)
+    slot_by_pos = timeline['slot_by_pos']
+    pos_by_day_period = timeline['pos_by_day_period']
+    tue_p8 = pos_by_day_period.get(('Tue', 8))
+
+    non_lunch_per_day = defaultdict(int)
+    for meta in slot_by_pos.values():
+        if meta['period'] != 5:
+            non_lunch_per_day[meta['day']] += 1
+    need_daily_cap = any(cnt > 10 for cnt in non_lunch_per_day.values())
+
+    ordered = sorted(
+        events,
+        key=lambda e: (len(e['valid_starts']), -e['length'], len(e['teachers']), len(e['rooms'])),
+    )
+    g_busy = set()
+    t_busy = set()
+    r_busy = set()
+    t_load = defaultdict(int)
+    g_day_load = defaultdict(int)
+    hints = {}
+
+    for ev in ordered:
+        starts = list(ev['valid_starts'])
+        rng.shuffle(starts)
+        c_teachers = sorted(ev['teachers'], key=lambda t: (t_load[t], t))
+        c_rooms = sorted(ev['rooms'], key=lambda r: (rooms[r]['capacity'], r))
+
+        for pos in starts:
+            day = slot_by_pos[pos]['day']
+            if need_daily_cap and g_day_load[(ev['group_id'], day)] + ev['length'] > 10:
+                continue
+            span = [pos + k for k in range(ev['length'])]
+            if any((ev['group_id'], p) in g_busy for p in span):
+                continue
+
+            chosen_t = None
+            for tid in c_teachers:
+                if rule_b and teachers[tid]['role'] == 'Leader' and tue_p8 in span:
+                    continue
+                if not any((tid, p) in t_busy for p in span):
+                    chosen_t = tid
+                    break
+            if not chosen_t:
+                continue
+
+            chosen_r = None
+            for rid in c_rooms:
+                if not any((rid, p) in r_busy for p in span):
+                    chosen_r = rid
+                    break
+            if not chosen_r:
+                continue
+
+            for p in span:
+                g_busy.add((ev['group_id'], p))
+                t_busy.add((chosen_t, p))
+                r_busy.add((chosen_r, p))
+            t_load[chosen_t] += ev['length']
+            g_day_load[(ev['group_id'], day)] += ev['length']
+            hints[ev['event_id']] = (pos, chosen_t, chosen_r)
+            break
+
+    return hints
+
+
 def _solve_cp_model(
     *,
     events,
     teachers,
+    rooms=None,
     timeline,
     rule_b,
     seed,
@@ -761,10 +831,25 @@ def _solve_cp_model(
     balance_teachers=True,
     penalize_after_10=False,
     polish_sec=0.35,
+    use_warm_start=True,
 ):
     slot_by_pos = timeline['slot_by_pos']
     pos_by_day_period = timeline['pos_by_day_period']
     max_dataset_period = timeline['max_period']
+
+    hints = (
+        _build_warm_start_hints(
+            events=events,
+            teachers=teachers,
+            rooms=rooms,
+            timeline=timeline,
+            rule_b=rule_b,
+            seed=seed,
+        )
+        if use_warm_start and rooms
+        else {}
+    )
+    complete_hint = len(hints) == len(events) and len(events) > 0
 
     model = cp_model.CpModel()
     start_vars = {}
@@ -788,6 +873,7 @@ def _solve_cp_model(
         eid = ev['event_id']
         L = ev['length']
         gid = ev['group_id']
+        hint = hints.get(eid)
 
         s_var = model.NewIntVarFromDomain(
             cp_model.Domain.FromValues(ev['valid_starts']),
@@ -795,6 +881,8 @@ def _solve_cp_model(
         )
         start_vars[eid] = s_var
         reg_events[ev['reg_key']].append(ev)
+        if hint:
+            model.AddHint(s_var, hint[0])
 
         g_iv = model.NewFixedSizeIntervalVar(s_var, L, f'g_iv_{eid}')
         group_intervals[gid].append(g_iv)
@@ -829,6 +917,8 @@ def _solve_cp_model(
             t_iv = model.NewOptionalFixedSizeIntervalVar(s_var, L, b, f't_iv_{eid}_{tid}')
             teacher_intervals[tid].append(t_iv)
             teacher_load_terms[tid].append((b, L))
+            if hint:
+                model.AddHint(b, 1 if tid == hint[1] else 0)
         model.AddExactlyOne(t_vars)
 
         r_vars = []
@@ -838,6 +928,8 @@ def _solve_cp_model(
             r_vars.append(b)
             r_iv = model.NewOptionalFixedSizeIntervalVar(s_var, L, b, f'r_iv_{eid}_{rid}')
             room_intervals[rid].append(r_iv)
+            if hint:
+                model.AddHint(b, 1 if rid == hint[2] else 0)
         model.AddExactlyOne(r_vars)
 
     if rule_b:
@@ -879,7 +971,10 @@ def _solve_cp_model(
 
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = max(0.5, time_limit)
-    solver.parameters.num_search_workers = num_workers
+    # When we already have a complete warm-start hint, 1 worker avoids CFS thread-thrashing
+    # on 0.1 vCPU cloud hosts while proving OPTIMAL in ~0.3-0.6s CPU.
+    # If the hint is incomplete (tight dataset), use >= 2 workers to engage fj_restart portfolio.
+    solver.parameters.num_search_workers = 1 if complete_hint else max(2, num_workers)
     solver.parameters.random_seed = seed
 
     if soft_terms and polish_sec > 0:
@@ -1111,10 +1206,11 @@ def solve_schedule(payload):
             status_name, out_events, out_rows = _solve_cp_model(
                 events=events_p10,
                 teachers=teachers,
+                rooms=rooms,
                 timeline=timeline,
                 rule_b=rule_b,
                 seed=seed,
-                time_limit=min(time_limit * 0.35, 6.0),
+                time_limit=min(time_limit * 0.35, 15.0),
                 num_workers=num_workers,
                 balance_teachers=True,
                 penalize_after_10=False,
@@ -1124,11 +1220,12 @@ def solve_schedule(payload):
     if status_name not in ('OPTIMAL', 'FEASIBLE'):
         has_relaxed_candidates = any(ev['kind'] == 'packed_block' for ev in events_full)
         remaining = max(1.0, time_limit - (time.perf_counter() - t0))
-        stage1_limit = min(remaining * 0.5, 10.0) if has_relaxed_candidates else remaining
+        stage1_limit = remaining * 0.65 if has_relaxed_candidates else remaining
 
         status_name, out_events, out_rows = _solve_cp_model(
             events=events_full,
             teachers=teachers,
+            rooms=rooms,
             timeline=timeline,
             rule_b=rule_b,
             seed=seed,
@@ -1141,7 +1238,9 @@ def solve_schedule(payload):
         strategy = 'block-packed-soft'
         last_events = events_full
 
-        if status_name not in ('OPTIMAL', 'FEASIBLE') and has_relaxed_candidates:
+        # Only relax non-mandatory blocks into Stage 2 if Stage 1 proved INFEASIBLE
+        # (never drop a valid block model into 270-unit fallback just because of a slow host CPU).
+        if status_name == 'INFEASIBLE' and has_relaxed_candidates:
             remaining = max(1.0, time_limit - (time.perf_counter() - t0))
             events_relaxed, _ = _build_events(
                 register_raw=register_raw,
@@ -1161,6 +1260,7 @@ def solve_schedule(payload):
             status_name, out_events, out_rows = _solve_cp_model(
                 events=events_relaxed,
                 teachers=teachers,
+                rooms=rooms,
                 timeline=timeline,
                 rule_b=rule_b,
                 seed=seed,

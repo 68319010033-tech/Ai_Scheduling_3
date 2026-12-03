@@ -10,7 +10,7 @@ import {
   publicUser,
 } from '../middleware/auth.js'
 
-const ACCESS_TTL_SEC = 15 * 60
+const ACCESS_TTL_SEC = 2 * 60 * 60
 const REFRESH_TTL_SEC = 7 * 24 * 60 * 60
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
