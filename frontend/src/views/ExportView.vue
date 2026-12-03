@@ -5,7 +5,7 @@ import TimetablePrint from '../components/TimetablePrint.vue'
 import { timetableNames, timetableSections } from '../lib/timetableSections'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { useDataset } from '../stores/dataset'
-import { downloadCsv } from '../lib/csv'
+import { downloadBlob, downloadCsv } from '../lib/csv'
 import { COLS, checkSchedule } from '../lib/checkSchedule'
 import { inputTables, scheduleResult, scheduleStorageError } from '../lib/scheduleResult'
 import { downloadWorkbook } from '../lib/exportWorkbook'
@@ -49,6 +49,21 @@ const canExportExcel = computed(() => canDownload.value && ['timeslot', 'subject
 const pdfNames = computed(() => timetableNames(tables.value))
 const pdfSections = computed(() => timetableSections(rows.value, pdfNames.value))
 
+const exportingWord = ref(false)
+async function exportWord() {
+  if (!canExportExcel.value || exportingWord.value) return
+  exportingWord.value = true
+  error.value = ''
+  try {
+    const { createWord } = await import('../lib/exportWord')
+    downloadBlob('timetable.docx', await createWord(rows.value, tables.value))
+  } catch (cause) {
+    error.value = `สร้างไฟล์ Word ไม่สำเร็จ · ${cause.message}`
+  } finally {
+    exportingWord.value = false
+  }
+}
+
 async function exportExcel() {
   if (!canExportExcel.value || exporting.value) return
   exporting.value = true
@@ -81,9 +96,15 @@ async function exportExcel() {
   </section>
 
   <section v-else class="empty-state"><FileCheck class="mx-auto size-10 text-slate-300" /><h2 class="mt-3 text-lg font-bold">ยังไม่มีผลการตรวจ</h2><p class="mt-2 text-sm text-slate-500">{{ rows.length ? 'ตรวจสอบข้อมูลต้นทางและผลการตรวจของตารางนี้' : 'จัดตารางหรือเปิดตารางที่บันทึกไว้ก่อนส่งออก' }}</p><RouterLink v-if="!rows.length" to="/timetable" class="btn mt-4">ไปหน้าตารางเรียน</RouterLink></section>
-  <div class="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+  <div class="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
     <section class="card flex flex-col items-start"><span class="icon-tile"><FileCheck class="size-5" /></span><h2 class="mt-3 font-bold">ไฟล์ผลลัพธ์ CSV</h2><p class="mb-4 text-sm text-slate-500">output.csv สำหรับส่งผลการจัดตาราง</p><button class="btn mt-auto" :disabled="!canDownload" @click="downloadCsv('output.csv', COLS, rows)"><Download class="size-4" /> ดาวน์โหลด output.csv</button></section>
     <section class="card flex flex-col items-start"><span class="icon-tile"><FileSpreadsheet class="size-5" /></span><h2 class="mt-3 font-bold">ตารางเรียน Excel</h2><p class="mb-4 text-sm text-slate-500">สมุดงานแยกตามกลุ่มเรียน พร้อมตารางและรายวิชา</p><button class="btn-ghost mt-auto" :disabled="!canExportExcel || exporting" @click="exportExcel"><Download class="size-4" /> {{ exporting ? 'กำลังสร้าง Excel…' : 'ดาวน์โหลด Excel' }}</button></section>
+    <section class="card flex flex-col items-start">
+      <span class="icon-tile"><FileText class="size-5" /></span>
+      <h2 class="mt-3 font-bold">ตารางเรียน Word</h2>
+      <p class="mb-4 text-sm text-slate-500">เอกสารแก้ไขได้ แยกตามกลุ่มเรียน พร้อมสรุปรายวิชา</p>
+      <button class="btn-ghost mt-auto" :disabled="!canExportExcel || exportingWord" @click="exportWord"><Download class="size-4" />{{ exportingWord ? 'กำลังสร้าง Word…' : 'ดาวน์โหลด Word' }}</button>
+    </section>
     <section class="card flex flex-col items-start">
       <span class="icon-tile"><FileText class="size-5" /></span>
       <h2 class="mt-3 font-bold">ตารางเรียน PDF</h2>

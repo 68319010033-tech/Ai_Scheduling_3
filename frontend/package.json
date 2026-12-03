@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
+    "docx": "^9.16.2",
     "exceljs": "^4.4.0",
     "html-to-image": "^1.11.13",
     "jszip": "^3.10.2",
