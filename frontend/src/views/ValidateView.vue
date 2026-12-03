@@ -5,6 +5,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { AlertTriangle, CheckCircle2, Download, Plus, Trash2, Undo2, XCircle } from 'lucide-vue-next'
 import { useDataset } from '../stores/dataset'
 import { TYPES, TYPE_KEYS } from '../lib/schema'
+import { suggestCorrection } from '../lib/autoCorrect'
 import { downloadBlob, downloadCsv } from '../lib/csv'
 import { createCleanedZip } from '../lib/exportCleaned'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
@@ -35,6 +36,21 @@ async function exportCleaned() {
 }
 
 const shownIssues = computed(() => store.issues.filter((i) => filter.value === 'all' || i.severity === filter.value))
+const corrections = computed(() => new Map(shownIssues.value.map((issue) =>
+  [issue, suggestCorrection(issue, store.tables, store.undoStack)]
+)))
+
+async function applyCorrection(issue) {
+  const fix = corrections.value.get(issue)
+  if (!fix) return
+  const preview = fix.restored
+    ? `กู้แถว ${fix.id} จากประวัติการลบกลับเข้า ${TYPES[fix.target].file} เพื่อใช้กับทุกรายการที่อ้างถึงรหัสนี้`
+    : `${issue.file} แถว ${issue.row + 1} · ${issue.column} จาก “${store.tables[issue.type].rows[issue.row][issue.column]}” เป็น “${fix.value}”`
+  if (!await confirmation.value.ask(preview, 'ยืนยันการแก้ไข') || corrections.value.get(issue) !== fix) return
+  if (fix.restored) store.addRow(fix.target, fix.restored)
+  else store.editCell(issue.type, issue.row, issue.column, fix.value, 'ระบบแก้ตามที่ผู้ใช้ยืนยัน')
+}
+
 const countBy = (type, sev) => store.issues.filter((i) => i.type === type && i.severity === sev).length
 
 // ตำแหน่งที่มีปัญหา -> ระดับความรุนแรง (error ชนะ warning)
@@ -139,6 +155,12 @@ const LOG_COLS = ['file', 'row_or_id', 'field', 'original_value', 'corrected_val
             <span class="block text-sm text-slate-500">วิธีแก้: {{ it.fix }}</span>
           </span>
         </button>
+        <div class="ml-8 flex flex-wrap items-center gap-2 pb-2 text-sm">
+          <RouterLink v-if="it.row == null" to="/upload" class="btn-ghost">แก้ไฟล์ต้นทาง</RouterLink>
+          <button v-else class="btn-ghost" @click="goTo(it)">แก้เอง</button>
+          <button v-if="corrections.get(it)" class="btn" @click="applyCorrection(it)">ให้ระบบแก้</button>
+          <span v-else class="text-slate-600">ต้องตรวจข้อมูลต้นทาง</span>
+        </div>
       </li>
     </ul>
   </section>

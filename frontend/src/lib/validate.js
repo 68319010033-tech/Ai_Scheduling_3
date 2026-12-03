@@ -13,8 +13,8 @@ function usable(tables, type) {
 
 export function validateAll(tables) {
   const issues = []
-  const add = (severity, type, row, column, message, fix) =>
-    issues.push({ severity, type, file: TYPES[type].file, row, column, message, fix })
+  const add = (severity, type, row, column, message, fix, reference) =>
+    issues.push({ severity, type, file: TYPES[type].file, row, column, message, fix, reference })
   const rows = {}
 
   // 1) โครงสร้างไฟล์และช่องว่าง
@@ -60,7 +60,7 @@ export function validateAll(tables) {
     if (!rows[type] || !ids[target]) return
     rows[type].forEach((r, i) => {
       if (filled(r[col]) && !ids[target].has(r[col]))
-        add('error', type, i, col, `${col} = ${r[col]} ไม่มีใน ${TYPES[target].file}`, `แก้เป็นรหัส${label}ที่มีอยู่จริง หรือเพิ่มรหัสนี้ในไฟล์ต้นทาง (ห้ามเดารหัส)`)
+        add('error', type, i, col, `${col} = ${r[col]} ไม่มีใน ${TYPES[target].file}`, `แก้เป็นรหัส${label}ที่มีอยู่จริง หรือเพิ่มรหัสนี้ในไฟล์ต้นทาง (ห้ามเดารหัส)`, { target, key: keys[target] })
     })
   }
   ref('teach', 'teacher_id', 'teacher', 'ครู')
