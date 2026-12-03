@@ -1,5 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
+import { Download, FileCheck, FileSpreadsheet, AlertTriangle } from 'lucide-vue-next'
+import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { useDataset } from '../stores/dataset'
 import { downloadCsv, readCsvFile } from '../lib/csv'
 import { COLS, checkSchedule } from '../lib/checkSchedule'
@@ -87,13 +89,13 @@ function chooseRule(id, enabled) {
 </script>
 
 <template>
-  <h1 class="text-2xl font-bold">ส่งออกผลลัพธ์</h1>
-  <p class="text-slate-600">ตรวจ output.csv กับข้อมูลต้นทางก่อนส่ง แล้วดาวน์โหลดไฟล์ที่ผ่านการตรวจ</p>
+  <div class="workspace">
+  <WorkflowHeader title="ส่งออกผลลัพธ์" description="ตรวจสอบความถูกต้องของตารางกับข้อมูลต้นทางก่อนดาวน์โหลดไฟล์สำหรับส่งงาน" />
 
   <section class="card mt-4">
-    <h2 class="text-lg font-semibold">เงื่อนไขพิเศษที่จับสลาก</h2>
+    <div class="flex items-center justify-between gap-2"><h2 class="text-lg font-bold">เงื่อนไขพิเศษที่จับสลาก</h2><span class="status-chip bg-primary-50 text-primary-700">{{ choiceCount }}/2 ข้อ</span></div>
     <div class="mt-1 flex flex-wrap gap-4">
-      <label v-for="id in ['A', 'B', 'C', 'D', 'E']" :key="id" class="flex items-center gap-2"><input :checked="on[id]" type="checkbox" :disabled="lockedRules" class="h-4 w-4 accent-emerald-700" @change="chooseRule(id, $event.target.checked)" />{{ id }}</label>
+      <label v-for="id in ['A', 'B', 'C', 'D', 'E']" :key="id" class="flex items-center gap-2 rounded-xl border px-4 py-2" :class="on[id] ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200'"><input :checked="on[id]" type="checkbox" :disabled="lockedRules" class="h-4 w-4 accent-emerald-700" @change="chooseRule(id, $event.target.checked)" />{{ id }}</label>
     </div>
     <div class="mt-3 flex flex-wrap items-center gap-3">
       <label class="btn-ghost cursor-pointer">เลือกไฟล์ output.csv<input type="file" accept=".csv" class="sr-only" @change="pick" /></label>
@@ -105,7 +107,7 @@ function chooseRule(id, enabled) {
   </section>
 
   <section v-if="results.length" class="card mt-4" aria-live="polite">
-    <h2 class="text-lg font-semibold">ผลการตรวจ</h2>
+    <div class="flex flex-wrap items-center justify-between gap-2"><h2 class="text-lg font-bold">ผลการตรวจ</h2><span class="status-chip" :class="canDownload ? 'bg-emerald-50 text-primary-700' : 'bg-amber-50 text-amber-800'">{{ canDownload ? 'พร้อมส่งออก' : 'ยังไม่พร้อมส่งออก' }}</span></div>
     <ul class="mt-2 space-y-2">
       <li v-for="r in results" :key="r.id" class="rounded-lg border px-3 py-2" :class="r.state === 'fail' ? 'border-red-300 bg-red-50' : r.state === 'pass' ? 'border-green-200 bg-green-50' : 'border-slate-200 bg-slate-50 text-slate-500'">
         <p class="font-semibold">{{ r.id }} · {{ r.title }}
@@ -118,11 +120,13 @@ function chooseRule(id, enabled) {
     </ul>
   </section>
 
-  <div class="mt-4 flex flex-wrap items-center gap-3">
-    <button class="btn" :disabled="!canDownload" @click="downloadCsv('output.csv', COLS, rows)">ดาวน์โหลด output.csv</button>
-    <button class="btn-ghost" :disabled="!canExportExcel || exporting" @click="exportExcel">{{ exporting ? 'กำลังสร้าง Excel…' : 'ดาวน์โหลด Excel' }}</button>
-    <span v-if="failed.length" class="text-sm text-red-700">แก้รายการที่ไม่ผ่านก่อนส่ง</span>
+  <section v-else class="empty-state"><FileCheck class="mx-auto size-10 text-slate-300" /><h2 class="mt-3 text-lg font-bold">ยังไม่มีผลการตรวจ</h2><p class="mt-2 text-sm text-slate-500">เลือกไฟล์ผลลัพธ์และเตรียมข้อมูลต้นทางก่อนตรวจสอบ</p></section>
+  <div class="mt-5 grid gap-4 sm:grid-cols-2">
+    <section class="card flex flex-col items-start"><span class="icon-tile"><FileCheck class="size-5" /></span><h2 class="mt-3 font-bold">ไฟล์ผลลัพธ์ CSV</h2><p class="mb-4 text-sm text-slate-500">output.csv สำหรับส่งผลการจัดตาราง</p><button class="btn mt-auto" :disabled="!canDownload" @click="downloadCsv('output.csv', COLS, rows)"><Download class="size-4" /> ดาวน์โหลด output.csv</button></section>
+    <section class="card flex flex-col items-start"><span class="icon-tile"><FileSpreadsheet class="size-5" /></span><h2 class="mt-3 font-bold">ตารางเรียน Excel</h2><p class="mb-4 text-sm text-slate-500">สมุดงานแยกตามกลุ่มเรียน พร้อมตารางและรายวิชา</p><button class="btn-ghost mt-auto" :disabled="!canExportExcel || exporting" @click="exportExcel"><Download class="size-4" /> {{ exporting ? 'กำลังสร้าง Excel…' : 'ดาวน์โหลด Excel' }}</button></section>
   </div>
+  <p v-if="failed.length" class="mt-3 flex items-center gap-2 text-sm text-red-700"><AlertTriangle class="size-4" />แก้รายการที่ไม่ผ่านก่อนส่ง</p>
   <p v-if="error" class="mt-2 rounded-lg bg-red-50 px-3 py-2 text-red-700" role="alert">{{ error }}</p>
   <p v-if="scheduleStorageError" class="mt-2 text-sm text-amber-700" role="status">เบราว์เซอร์เก็บผลตารางไม่ได้ กรุณาส่งออกไฟล์ก่อนรีเฟรช</p>
+  </div>
 </template>

@@ -1,5 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
+import { Cpu, CheckCircle2, Clock, ShieldCheck, AlertTriangle } from 'lucide-vue-next'
+import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { useDataset } from '../stores/dataset'
 import { useAuth } from '../stores/auth'
 import { datasetPayload } from '../lib/savedWorkspace'
@@ -148,26 +150,32 @@ const LABEL = { idle: 'ยังไม่เริ่ม', importing: 'กำล
 </script>
 
 <template>
-  <h1 class="text-2xl font-bold">จัดตารางอัตโนมัติ</h1>
-  <p class="text-slate-600">เลือกเงื่อนไขพิเศษตามที่กรรมการจับสลาก (เงื่อนไขพื้นฐาน H1–H8 ใช้ทุกครั้ง)</p>
+  <div class="workspace">
+  <WorkflowHeader title="จัดตารางอัตโนมัติ" description="กำหนดเงื่อนไขพิเศษ 2 ข้อก่อนเริ่มคำนวณ ระบบใช้ข้อบังคับพื้นฐาน H1–H8 ทุกครั้ง" />
+  <div class="grid gap-4 xl:grid-cols-[1.3fr_1fr]">
 
-  <section class="card mt-4">
-    <h2 class="text-lg font-semibold">เงื่อนไขพิเศษ (เลือกแล้ว {{ chosen.length }}/2)</h2>
-    <label v-for="r in RULES" :key="r.id" class="mt-2 flex cursor-pointer items-start gap-3 rounded-lg p-2 hover:bg-slate-50">
-      <input v-model="rules[r.id]" type="checkbox" class="mt-1.5 h-4 w-4 accent-emerald-700" :disabled="busy" />
-      <span><span class="font-semibold">{{ r.id }} · {{ r.title }}</span><span class="block text-sm text-slate-500">{{ r.desc }}</span></span>
+  <section class="card">
+    <div class="flex flex-wrap items-center justify-between gap-2"><h2 class="text-lg font-bold">เงื่อนไขพิเศษ</h2><span class="status-chip" :class="chosen.length === 2 ? 'bg-emerald-50 text-primary-700' : 'bg-amber-50 text-amber-800'">เลือกแล้ว {{ chosen.length }}/2</span></div>
+    <div class="mt-3 h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-full rounded-full bg-primary-600" :style="{width: Math.min(chosen.length / 2, 1) * 100 + '%'}"></div></div>
+    <label v-for="r in RULES" :key="r.id" class="mt-3 flex cursor-pointer items-center gap-3 rounded-xl border p-4 transition-colors" :class="rules[r.id] ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200 hover:bg-slate-50'">
+      <span class="icon-tile !size-10 !bg-white border border-slate-200 font-bold">{{ r.id }}</span>
+      <span class="min-w-0 flex-1"><span class="font-bold">{{ r.title }}</span><span class="block text-sm text-slate-600">{{ r.desc }}</span></span>
+      <input v-model="rules[r.id]" type="checkbox" class="size-5 shrink-0 accent-emerald-700" :disabled="busy || (!rules[r.id] && chosen.length >= 2)" />
     </label>
     <p v-if="chosen.length !== 2" class="mt-2 text-sm text-amber-700">โจทย์ให้จับสลาก 2 ข้อ ตรวจว่าเลือกตรงกับที่กรรมการประกาศ</p>
   </section>
 
-  <section class="card mt-4" aria-live="polite">
-    <div class="flex flex-wrap items-center gap-3">
+  <section class="card self-start" aria-live="polite">
+    <div class="flex items-center gap-3"><span class="icon-tile"><Cpu class="size-6" /></span><div><h2 class="text-lg font-bold">การประมวลผล</h2><p class="text-sm text-slate-500">ติดตามสถานะจากตัวจัดตาราง</p></div></div>
+    <div class="mt-4 flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+      <CheckCircle2 v-if="status === 'succeeded'" class="size-7 text-primary-700" /><AlertTriangle v-else-if="status === 'failed'" class="size-7 text-red-600" /><Clock v-else class="size-7 text-slate-500" :class="{ 'animate-pulse': busy }" />
+      <div><p class="font-bold">{{ LABEL[status] }}</p><p v-if="status !== 'idle'" class="text-sm text-slate-500">เวลารวม {{ elapsed }} วินาที</p></div>
+    </div>
+    <div class="mt-4 flex flex-wrap items-center gap-3">
       <button class="btn" :disabled="!store.ready || busy || cancelling || chosen.length !== 2" @click="start">{{ status === 'failed' ? 'ลองใหม่' : 'เริ่มจัดตาราง' }}</button>
       <button v-if="jobId && busy" class="btn-ghost" :disabled="cancelling" @click="cancel">ยกเลิก</button>
-      <span class="font-semibold">สถานะ: {{ LABEL[status] }}</span>
-      <span v-if="status !== 'idle'" class="text-slate-500">เวลารวม {{ elapsed }} วินาที</span>
     </div>
-    <p v-if="!store.ready" class="mt-2 text-sm text-amber-700">ต้องนำเข้าครบ 7 ไฟล์และไม่มีข้อผิดพลาดก่อน</p>
+    <p v-if="!store.ready" class="mt-2 text-sm text-amber-700">ต้องนำเข้าครบ 7 ไฟล์และไม่มีข้อผิดพลาดก่อน <RouterLink to="/validate" class="underline">ตรวจสอบข้อมูล</RouterLink></p>
     <p v-if="status === 'queued' && queuePosition > 0" class="mt-2 text-sm text-slate-700">ลำดับคิว {{ queuePosition }} · รอมา {{ queueSeconds }} วินาที</p>
     <p v-else-if="status === 'queued' && queueSeconds != null" class="mt-2 text-sm text-slate-700">รอเริ่มคำนวณ {{ queueSeconds }} วินาที</p>
     <p v-if="status === 'running' && runningSeconds != null" class="mt-2 text-sm text-slate-700">รอคิว {{ queueSeconds }} วินาที · กำลังคำนวณ {{ runningSeconds }} วินาที</p>
@@ -182,8 +190,11 @@ const LABEL = { idle: 'ยังไม่เริ่ม', importing: 'กำล
     <p v-if="scheduleId && changedRules" class="mt-2 text-sm text-amber-700">ตารางนี้ใช้เงื่อนไขชุดก่อนหน้า กดเริ่มจัดตารางเพื่อใช้ชุดที่เลือกใหม่</p>
     <RouterLink v-if="status === 'succeeded'" :to="{ path: '/timetable', query: { scheduleId } }" class="btn mt-3">ดูตารางเรียน</RouterLink>
   </section>
+  </div>
+  <div class="mt-4 flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4"><ShieldCheck class="size-5 shrink-0 text-primary-700" /><span class="text-sm text-primary-900">ข้อบังคับพื้นฐาน H1–H8 จะถูกใช้ในการจัดตารางทุกครั้ง</span></div>
   <details class="card mt-4">
     <summary class="cursor-pointer font-semibold">วิธีรันซ้ำ</summary>
     <p class="mt-2 text-sm text-slate-600">ใช้ CSV ฉบับเดียวกันทั้ง 7 ไฟล์ เลือกเงื่อนไขคู่เดิม แล้วกดเริ่มจัดตาราง ระบบส่ง Seed {{ seed }} ทุกครั้ง หากต้องการเปรียบเทียบผล ให้ใช้ตัวจัดตารางเวอร์ชันและค่าเวลาจำกัดเดียวกัน</p>
   </details>
+  </div>
 </template>
