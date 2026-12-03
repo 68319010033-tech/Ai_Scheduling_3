@@ -1,10 +1,14 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
+import { Download } from 'lucide-vue-next'
 import TimetableGrid from './TimetableGrid.vue'
+import { downloadBlob } from '../lib/csv'
+import { renderElementsToPdf } from '../lib/exportPdf'
 import { tr } from '../lib/preferences'
 
 const props = defineProps({ sections: Array, slots: Array, subjects: Array, names: Object, teachers: Object, activeKey: String, disabled: Boolean })
 const dialog = ref(null)
+const stage = ref(null)
 const category = ref('group')
 const search = ref('')
 const visibleEntries = computed(() => {
@@ -14,8 +18,9 @@ const visibleEntries = computed(() => {
 })
 const checked = ref([])
 const layout = ref('landscape')
-const printable = ref(false)
+const rendering = ref(false)
 const busy = ref(false)
+const progress = ref({ current: 0, total: 0 })
 const error = ref('')
 const chosen = computed(() => props.sections.flatMap((section) =>
   section.entries.filter((entry) => checked.value.includes(entry.key))
@@ -28,7 +33,6 @@ function open() {
   search.value = ''
   checked.value = props.activeKey ? [props.activeKey] : props.sections.find((section) => section.mode === 'group')?.entries.filter((entry) => entry.rows.length).map((entry) => entry.key) ?? []
   error.value = ''
-  finishPrint()
   if (dialog.value && !dialog.value.open) dialog.value.showModal()
 }
 function toggleSection(entries, enabled) {
@@ -42,37 +46,39 @@ function summary(rows) {
     ...subjectMap.value.get(id), subject_id: id, count,
   }))
 }
-function finishPrint() {
-  window.removeEventListener('afterprint', finishPrint)
-  window.removeEventListener('focus', finishPrint)
-  printable.value = false
-  busy.value = false
-}
-onBeforeUnmount(() => finishPrint())
-async function print() {
+
+async function exportPdf() {
   if (!chosen.value.length || busy.value) return
   busy.value = true
   error.value = ''
-  printable.value = true
+  progress.value = { current: 0, total: chosen.value.length }
+  rendering.value = true
   try {
     await nextTick()
-    await document.fonts?.ready
-    window.addEventListener('afterprint', finishPrint, { once: true })
-    window.addEventListener('focus', finishPrint, { once: true })
-    window.print()
+    const articles = [...(stage.value?.querySelectorAll('article') ?? [])]
+    if (!articles.length) throw new Error(tr('ไม่พบข้อมูลตารางสำหรับสร้าง PDF', 'No timetable pages found to export'))
+    const blob = await renderElementsToPdf(articles, {
+      layout: layout.value,
+      onProgress: (current, total) => { progress.value = { current, total } },
+    })
+    downloadBlob('timetable.pdf', blob)
+    if (dialog.value?.open) dialog.value.close()
   } catch (cause) {
-    finishPrint()
-    error.value = `${tr('เปิดตัวอย่างพิมพ์ไม่ได้', 'Could not open print preview')} · ${cause.message}`
+    error.value = `${tr('สร้างไฟล์ PDF ไม่สำเร็จ', 'Failed to generate PDF')} · ${cause.message}`
+  } finally {
+    rendering.value = false
+    busy.value = false
+    progress.value = { current: 0, total: 0 }
   }
 }
 </script>
 
 <template>
-  <button type="button" class="btn-ghost" :disabled="disabled" @click="open">{{ tr('ส่งออก PDF', 'Export PDF') }}</button>
-  <dialog ref="dialog" aria-labelledby="pdf-title" class="m-auto open:flex open:flex-col h-[min(40rem,92dvh)] w-[min(42rem,calc(100%-2rem))] overflow-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-800 shadow-xl backdrop:bg-slate-900/40" @close="finishPrint">
+  <button type="button" class="btn-ghost" :disabled="disabled" @click="open"><Download class="size-4" /> {{ tr('ดาวน์โหลด PDF', 'Download PDF') }}</button>
+  <dialog ref="dialog" aria-labelledby="pdf-title" class="m-auto open:flex open:flex-col h-[min(40rem,92dvh)] w-[min(42rem,calc(100%-2rem))] overflow-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-800 shadow-xl backdrop:bg-slate-900/40" @cancel="(e) => { if (busy) e.preventDefault() }">
     <form method="dialog" class="flex items-start justify-between gap-4">
       <h2 id="pdf-title" class="text-xl font-semibold">{{ tr('เลือกตารางสำหรับ PDF', 'Select Timetables for PDF') }}</h2>
-      <button class="btn-ghost !px-3 !py-1">{{ tr('ปิด', 'Close') }}</button>
+      <button class="btn-ghost !px-3 !py-1" :disabled="busy">{{ tr('ปิด', 'Close') }}</button>
     </form>
     <label class="mt-4 block text-sm font-semibold" for="pdf-layout">{{ tr('รูปแบบกระดาษ A4', 'A4 Page Layout') }}</label>
     <select id="pdf-layout" v-model="layout" class="mt-1 max-w-full rounded-lg border border-slate-300 px-3 py-2" :disabled="busy">
@@ -80,37 +86,43 @@ async function print() {
       <option value="portrait">{{ tr('แนวตั้ง · 1 ตารางต่อหน้า', 'Portrait · 1 timetable per page') }}</option>
     </select>
     <div class="mt-5 flex gap-1 rounded-xl bg-slate-100 p-1" role="group" :aria-label="tr('ประเภทตาราง', 'Timetable category')">
-      <button v-for="section in sections" :key="section.mode" type="button" class="flex-1 rounded-lg px-2 py-2 font-semibold" :class="category === section.mode ? 'bg-primary-700 text-white' : 'text-slate-700'" :aria-pressed="category === section.mode" @click="category = section.mode; search = ''">
+      <button v-for="section in sections" :key="section.mode" type="button" class="flex-1 rounded-lg px-2 py-2 font-semibold" :class="category === section.mode ? 'bg-primary-700 text-white' : 'text-slate-700'" :aria-pressed="category === section.mode" :disabled="busy" @click="category = section.mode; search = ''">
         {{ section.label }} ({{ section.entries.filter(entry => checked.includes(entry.key)).length }})
       </button>
     </div>
-    <input v-model="search" type="search" :aria-label="tr('ค้นหาตารางในหมวดนี้', 'Search timetables in this category')" :placeholder="tr('ค้นหาจากชื่อหรือรหัส', 'Search by name or ID')" class="mt-3 w-full rounded-lg border border-slate-300 px-3 py-2" />
+    <input v-model="search" type="search" :aria-label="tr('ค้นหาตารางในหมวดนี้', 'Search timetables in this category')" :placeholder="tr('ค้นหาจากชื่อหรือรหัส', 'Search by name or ID')" class="mt-3 w-full rounded-lg border border-slate-300 px-3 py-2" :disabled="busy" />
     <div class="my-2 flex flex-wrap justify-between gap-2 text-sm">
-      <button type="button" class="font-semibold text-primary-700 underline" :disabled="!visibleEntries.length" @click="toggleSection(visibleEntries, true)">{{ tr('เลือกทั้งหมดที่แสดง', 'Select all shown') }}</button>
-      <button type="button" class="text-slate-700 underline" :disabled="!visibleEntries.length" @click="toggleSection(visibleEntries, false)">{{ tr('ล้างที่แสดง', 'Clear shown') }}</button>
+      <button type="button" class="font-semibold text-primary-700 underline" :disabled="busy || !visibleEntries.length" @click="toggleSection(visibleEntries, true)">{{ tr('เลือกทั้งหมดที่แสดง', 'Select all shown') }}</button>
+      <button type="button" class="text-slate-700 underline" :disabled="busy || !visibleEntries.length" @click="toggleSection(visibleEntries, false)">{{ tr('ล้างที่แสดง', 'Clear shown') }}</button>
     </div>
     <div class="min-h-16 flex-1 overflow-y-auto rounded-xl border border-slate-200">
       <label v-for="entry in visibleEntries" :key="entry.key" class="flex cursor-pointer items-center gap-3 border-b border-slate-100 px-3 py-2.5 text-sm hover:bg-primary-50">
-        <input v-model="checked" type="checkbox" :value="entry.key" class="size-4 shrink-0 accent-emerald-700" />
+        <input v-model="checked" type="checkbox" :value="entry.key" class="size-4 shrink-0 accent-emerald-700" :disabled="busy" />
         {{ entry.title }}
       </label>
       <p v-if="!visibleEntries.length" class="p-4 text-sm">{{ tr('ไม่พบตารางในหมวดนี้', 'No timetables match your search') }}</p>
     </div>
     <footer class="mt-3 flex flex-wrap items-center justify-between gap-2">
       <div aria-live="polite">
-        <strong>{{ tr(`เลือก ${chosen.length} ตาราง`, `${chosen.length} selected`) }}</strong> · {{ tr(`ประมาณ ${pages} หน้า`, `~${pages} page(s)`) }}
-        <p class="text-sm text-slate-600">{{ tr('เลือก “บันทึกเป็น PDF” ในหน้าต่างพิมพ์', 'Choose “Save as PDF” in the print dialog') }}</p>
+        <strong>{{ tr(`เลือก ${chosen.length} ตาราง`, `${chosen.length} selected`) }}</strong> · {{ tr(`${pages} หน้า A4`, `${pages} A4 page(s)`) }}
+        <p class="text-sm text-slate-600">{{ tr('ดาวน์โหลดไฟล์ timetable.pdf ลงเครื่องโดยตรง', 'Downloads timetable.pdf directly to your device') }}</p>
       </div>
-      <button type="button" class="btn" :disabled="!chosen.length || busy" @click="print">{{ tr('เปิดตัวอย่างพิมพ์', 'Open Print Preview') }}</button>
+      <button type="button" class="btn" :disabled="!chosen.length || busy" @click="exportPdf">
+        <Download class="size-4" />
+        {{ busy
+          ? tr(`กำลังสร้าง PDF (${progress.current}/${progress.total})…`, `Generating PDF (${progress.current}/${progress.total})…`)
+          : tr('ดาวน์โหลด PDF', 'Download PDF') }}
+      </button>
     </footer>
     <ActionModal v-if="error" error @close="error = ''">{{ error }}</ActionModal>
   </dialog>
 
+  <!-- พื้นที่เรนเดอร์หน้า PDF นอกจอ (พื้นขาวเสมอแม้เปิด Dark Mode) -->
   <Teleport to="body">
-    <div v-if="printable" class="timetable-print" :class="`print-${layout}`">
-      <article v-for="entry in chosen" :key="entry.key">
+    <div v-if="rendering" ref="stage" class="pdf-render-stage" :class="`pdf-stage-${layout}`" aria-hidden="true">
+      <article v-for="entry in chosen" :key="entry.key" class="pdf-page">
         <h1>{{ entry.label }} · {{ entry.title }}</h1>
-        <table class="print-summary">
+        <table class="pdf-summary">
           <thead>
             <tr>
               <th>{{ tr('รหัสวิชา', 'Code') }}</th>
@@ -134,25 +146,68 @@ async function print() {
 </template>
 
 <style>
-.timetable-print { display: none; }
-@media print {
-  @page timetableLandscape { size: A4 landscape; margin: 9mm; }
-  @page timetablePortrait { size: A4 portrait; margin: 9mm; }
-  body:has(.timetable-print) > :not(.timetable-print) { display: none !important; }
-  body:has(.timetable-print) { background: white; }
-  .timetable-print { display: block; color: #111; font-family: var(--font-table); }
-  .print-landscape { page: timetableLandscape; }
-  .print-portrait { page: timetablePortrait; }
-  .timetable-print article { break-inside: avoid; padding-bottom: 4mm; }
-  .timetable-print article:not(:last-child) { break-after: page; }
-  .timetable-print h1 { text-align: center; margin: 0 0 2mm; color: #111; font-size: 13pt; }
-  .timetable-print .timetable-grid { min-width: 0; font-size: 9pt; }
-  .timetable-print .timetable-grid td { height: 11mm; }
-  .timetable-print .timetable-grid th, .timetable-print .timetable-grid td { padding: 1mm; border: 0.5pt solid #000; background: #fff; color: #000; }
-  .timetable-print .grid-lesson, .timetable-print .grid-time { font-size: 7.5pt; padding: 0; }
-  .print-summary { border-collapse: collapse; width: 76%; margin-bottom: 2mm; font-size: 8pt; line-height: 1.2; text-align: center; }
-  .print-summary th, .print-summary td { border: .5pt solid #000; padding: .4mm 1mm; }
-  .timetable-print .timetable-grid { border-collapse: separate; border-spacing: 0; border-top: .5pt solid black; border-left: .5pt solid black; }
-  .timetable-print .timetable-grid :is(td, th) { border-width: 0 .5pt .5pt 0; }
+.pdf-render-stage {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  pointer-events: none;
+  z-index: -1;
+  background: #fff;
+  color: #111;
+  font-family: var(--font-table);
 }
+.pdf-stage-landscape .pdf-page { width: 1080px; }
+.pdf-stage-portrait .pdf-page { width: 760px; }
+.pdf-page {
+  background: #fff;
+  color: #111;
+  padding: 16px 20px;
+  box-sizing: border-box;
+}
+.pdf-page h1 {
+  text-align: center;
+  margin: 0 0 10px;
+  color: #111 !important;
+  font-size: 18px;
+  font-weight: 700;
+}
+.pdf-summary {
+  border-collapse: collapse;
+  width: 78%;
+  margin: 0 auto 10px;
+  font-size: 11px;
+  line-height: 1.3;
+  text-align: center;
+  background: #fff;
+  color: #111;
+}
+.pdf-summary th,
+.pdf-summary td {
+  border: 1px solid #111;
+  padding: 3px 6px;
+  background: #fff;
+  color: #111;
+}
+.pdf-page .timetable-grid {
+  min-width: 0;
+  width: 100%;
+  font-size: 11px;
+  border-collapse: separate;
+  border-spacing: 0;
+  border-top: 1px solid #111;
+  border-left: 1px solid #111;
+  background: #fff;
+  color: #111;
+}
+.pdf-page .timetable-grid :is(td, th) {
+  border-width: 0 1px 1px 0;
+  border-style: solid;
+  border-color: #111;
+  background: #fff;
+  color: #111;
+  padding: 4px;
+}
+.pdf-page .timetable-grid td { height: 54px; }
+.pdf-page .grid-lesson,
+.pdf-page .grid-time { font-size: 10px; padding: 0; color: #111; }
 </style>

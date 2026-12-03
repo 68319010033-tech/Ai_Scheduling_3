@@ -290,12 +290,23 @@ h1, h2, h3 { color: #064e3b; line-height: 1.35; }
   background: rgba(239, 68, 68, 0.16) !important;
 }
 
-/* Keep formal monochrome tables, print sheets, and PNG captures strictly white paper */
+/* Keep formal monochrome tables, print sheets, and PNG/PDF captures strictly white paper */
 :root[data-theme="dark"] .timetable-formal,
 :root[data-theme="dark"] .capturing-png .timetable-grid,
+:root[data-theme="dark"] .pdf-render-stage,
+:root[data-theme="dark"] .pdf-render-stage *,
 :root[data-theme="dark"] .timetable-print,
 :root[data-theme="dark"] .timetable-print * {
   color-scheme: light;
+}
+
+:root[data-theme="dark"] .pdf-render-stage,
+:root[data-theme="dark"] .pdf-render-stage .pdf-page,
+:root[data-theme="dark"] .pdf-render-stage th,
+:root[data-theme="dark"] .pdf-render-stage td {
+  background: #ffffff !important;
+  color: #111111 !important;
+  border-color: #111111 !important;
 }
 
 :root[data-theme="dark"] .timetable-formal,
