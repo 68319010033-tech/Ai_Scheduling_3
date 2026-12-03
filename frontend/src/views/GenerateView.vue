@@ -4,6 +4,7 @@ import { Cpu, CheckCircle2, Clock, AlertTriangle } from 'lucide-vue-next'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { useDataset } from '../stores/dataset'
 import { useAuth } from '../stores/auth'
+import { TYPES, TYPE_KEYS } from '../lib/schema'
 import { datasetPayload } from '../lib/savedWorkspace'
 import { fetchSchedule, readJson, saveScheduleResult } from '../lib/scheduleResult'
 
@@ -30,11 +31,12 @@ const queuedAt = ref(null)
 const startedAt = ref(null)
 const clock = ref(Date.now())
 const importIssues = ref([])
+const submittedFiles = ref([])
 const submitted = ref([])
 const cancelling = ref(false)
 const seed = 1
 let poll, tick, controller, lastRequest, importedDataset
-const busy = computed(() => ['importing', 'queued', 'running'].includes(status.value))
+const busy = computed(() => ['importing', 'submitting', 'queued', 'running', 'loadingResult'].includes(status.value))
 const changedRules = computed(() => submitted.value.join() !== chosen.value.join())
 const queueSeconds = computed(() => queuedAt.value == null ? null : Math.max(0, Math.floor(((startedAt.value ?? clock.value) - queuedAt.value) / 1000)))
 const runningSeconds = computed(() => startedAt.value == null ? null : Math.max(0, Math.floor((clock.value - startedAt.value) / 1000)))
@@ -59,6 +61,7 @@ async function start() {
   startedAt.value = null
   importIssues.value = []
   submitted.value = [...chosen.value]
+  submittedFiles.value = TYPE_KEYS.map((key) => ({ file: TYPES[key].file, label: TYPES[key].label, count: store.tables[key].rows.length }))
   const signal = (controller = new AbortController()).signal
   const importBody = JSON.stringify(datasetPayload(store.tables))
   const source = store.serverSource
@@ -84,7 +87,7 @@ async function start() {
     }
     const { datasetId, datasetVersion } = saved ? { datasetId: source.id, datasetVersion: source.version } : importedDataset
     const body = JSON.stringify({ datasetId, datasetVersion, rules: submitted.value, seed })
-    status.value = 'queued'
+    status.value = 'submitting'
     if (lastRequest?.body !== body) lastRequest = { body, key: crypto.randomUUID() }
     const data = await readJson('/api/solve-jobs', {
       method: 'POST',
@@ -93,6 +96,8 @@ async function start() {
       signal,
     })
     if (typeof data.jobId !== 'string' || !data.jobId) throw new Error('API ไม่ได้ส่งรหัสงาน')
+    if (signal.aborted) return
+    status.value = data.status === 'running' ? 'running' : 'queued'
     jobId.value = data.jobId
     queuedAt.value = Date.now()
     updateTiming(data)
@@ -122,6 +127,7 @@ async function check(signal) {
     solver.value = d
     if (d.status === 'succeeded') {
       if (!d.scheduleId) throw new Error('API ไม่ได้ส่งรหัสตาราง')
+      status.value = 'loadingResult'
       const result = await fetchSchedule(d.scheduleId, { signal })
       if (signal.aborted) return
       saveScheduleResult({ ...result, id: d.scheduleId, name: result.name || `ตาราง ${d.scheduleId}` })
@@ -146,7 +152,15 @@ async function cancel() {
     cancelling.value = false
   }
 }
-const LABEL = { idle: 'ยังไม่เริ่ม', importing: 'กำลังบันทึกชุดข้อมูล', queued: 'รอคิว', running: 'กำลังคำนวณ', succeeded: 'สำเร็จ', failed: 'ล้มเหลว', cancelled: 'ยกเลิกแล้ว' }
+const activity = computed(() => ({
+  importing: 'กำลังส่งข้อมูลจากไฟล์ CSV ทั้ง 7 ไฟล์ให้เซิร์ฟเวอร์ตรวจสอบ',
+  submitting: 'กำลังส่งชุดข้อมูลและเงื่อนไขที่เลือกเพื่อสร้างงานจัดตาราง',
+  queued: 'เซิร์ฟเวอร์รับงานแล้ว กำลังรอให้ตัวจัดตารางเริ่มคำนวณ',
+  running: `กำลังหาคาบ ครู และห้องให้แต่ละวิชาที่ลงทะเบียน ตามสิทธิ์การสอนและเงื่อนไข ${submitted.value.join(', ')}`,
+  loadingResult: 'คำนวณเสร็จแล้ว กำลังโหลดตารางเรียนจากเซิร์ฟเวอร์',
+  succeeded: 'ตารางเรียนพร้อมเปิดดูแล้ว',
+})[status.value])
+const LABEL = { submitting: 'กำลังส่งงาน', loadingResult: 'กำลังโหลดผล',  idle: 'ยังไม่เริ่ม', importing: 'กำลังบันทึกชุดข้อมูล', queued: 'รอคิว', running: 'กำลังคำนวณ', succeeded: 'สำเร็จ', failed: 'ล้มเหลว', cancelled: 'ยกเลิกแล้ว' }
 </script>
 
 <template>
@@ -165,15 +179,23 @@ const LABEL = { idle: 'ยังไม่เริ่ม', importing: 'กำล
     <p v-if="chosen.length !== 2" class="mt-2 text-sm text-amber-700">โจทย์ให้จับสลาก 2 ข้อ ตรวจว่าเลือกตรงกับที่กรรมการประกาศ</p>
   </section>
 
-  <section class="card self-start" aria-live="polite">
+  <section class="card self-start">
     <div class="flex items-center gap-3"><span class="icon-tile"><Cpu class="size-6" /></span><div><h2 class="text-lg font-bold">การประมวลผล</h2><p class="text-sm text-slate-500">ติดตามสถานะจากตัวจัดตาราง</p></div></div>
     <div class="mt-4 flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
-      <CheckCircle2 v-if="status === 'succeeded'" class="size-7 text-primary-700" /><AlertTriangle v-else-if="status === 'failed'" class="size-7 text-red-600" /><Clock v-else class="size-7 text-slate-500" :class="{ 'animate-pulse': busy }" />
-      <div><p class="font-bold">{{ LABEL[status] }}</p><p v-if="status !== 'idle'" class="text-sm text-slate-500">เวลารวม {{ elapsed }} วินาที</p></div>
+      <CheckCircle2 v-if="status === 'succeeded'" class="size-7 text-primary-700" /><AlertTriangle v-else-if="status === 'failed'" class="size-7 text-red-600" /><Clock v-else class="size-7 text-slate-500" :class="{ 'motion-safe:animate-pulse': busy }" />
+      <div><div role="status" aria-atomic="true"><p class="font-bold">{{ LABEL[status] }}</p><p v-if="activity" class="mt-1 text-sm text-slate-700">{{ activity }}</p></div><p v-if="status !== 'idle'" class="text-sm text-slate-500">เวลารวม {{ elapsed }} วินาที</p></div>
     </div>
+    <details v-if="submittedFiles.length" class="mt-3 rounded-lg border border-slate-200 px-3 py-2 text-sm">
+      <summary class="cursor-pointer font-semibold">ข้อมูลที่ใช้ในงานนี้ · {{ submittedFiles.length }} ไฟล์</summary>
+      <ul class="mt-2 divide-y divide-slate-100">
+        <li v-for="item in submittedFiles" :key="item.file" class="flex flex-wrap justify-between gap-2 py-1">
+          <span>{{ item.label }} · {{ item.file }}</span><span>{{ item.count }} แถว</span>
+        </li>
+      </ul>
+    </details>
     <div class="mt-4 flex flex-wrap items-center gap-3">
       <button class="btn" :disabled="!store.ready || busy || cancelling || chosen.length !== 2" @click="start">{{ status === 'failed' ? 'ลองใหม่' : 'เริ่มจัดตาราง' }}</button>
-      <button v-if="jobId && busy" class="btn-ghost" :disabled="cancelling" @click="cancel">ยกเลิก</button>
+      <button v-if="jobId && ['queued', 'running'].includes(status)" class="btn-ghost" :disabled="cancelling" @click="cancel">ยกเลิก</button>
     </div>
     <p v-if="!store.ready" class="mt-2 text-sm text-amber-700">ต้องนำเข้าครบ 7 ไฟล์และไม่มีข้อผิดพลาดก่อน <RouterLink to="/validate" class="underline">ตรวจสอบข้อมูล</RouterLink></p>
     <p v-if="status === 'queued' && queuePosition > 0" class="mt-2 text-sm text-slate-700">ลำดับคิว {{ queuePosition }} · รอมา {{ queueSeconds }} วินาที</p>
