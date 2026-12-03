@@ -131,11 +131,14 @@ function submit() {
     </svg>
     <section class="auth-panel w-full max-w-[460px] rounded-2xl border border-emerald-100 bg-white px-5 py-7 sm:px-9 sm:py-9" aria-labelledby="auth-heading">
       <header class="text-center">
-        <span class="mx-auto mb-4 grid size-12 place-items-center rounded-xl bg-primary-50 text-primary-900">
+        <span class="mx-auto mb-3 grid size-12 place-items-center rounded-xl bg-primary-50 text-primary-900">
           <CalendarClock class="size-6" aria-hidden="true" />
         </span>
-        <h1 id="auth-heading" ref="heading" tabindex="-1" class="text-[1.8rem] font-bold sm:text-[2rem]">{{ action }}</h1>
-        <p class="mt-2 text-sm text-slate-600">ระบบจัดตารางเรียน</p>
+        <p class="text-xl font-bold tracking-tight text-primary-900 sm:text-2xl">AI Scheduling System</p>
+        <p class="mt-1 text-sm font-semibold text-primary-700">ระบบจัดตารางเรียนและตารางสอนอัตโนมัติ</p>
+        <p class="mt-2 text-xs leading-relaxed text-slate-500 sm:text-sm">ช่วยจัดตารางครู ห้องเรียน และรายวิชาได้ง่ายขึ้น</p>
+        <div class="my-5 border-t border-slate-200"></div>
+        <h1 id="auth-heading" ref="heading" tabindex="-1" class="text-xl font-bold sm:text-2xl">{{ action }}</h1>
       </header>
       <p v-if="notice" role="status" class="mt-3 rounded-lg bg-emerald-50 p-3 text-sm text-primary-900">{{ notice }}</p>
       <p v-if="configFailed" role="status" class="mt-3 text-sm text-slate-700">
