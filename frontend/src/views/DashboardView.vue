@@ -1,8 +1,9 @@
 <script setup>
 import { computed } from 'vue'
-import { CheckCircle2, Circle } from 'lucide-vue-next'
+import { CheckCircle2, Circle, ArrowRight, CalendarDays, FileText, ShieldCheck, Cpu, Download, UploadCloud } from 'lucide-vue-next'
 import { useDataset } from '../stores/dataset'
 import { TYPES, TYPE_KEYS } from '../lib/schema'
+import { scheduleResult } from '../lib/scheduleResult'
 
 const store = useDataset()
 const next = computed(() => {
@@ -10,30 +11,58 @@ const next = computed(() => {
   if (store.errors.length) return { to: '/validate', label: 'แก้ไขข้อผิดพลาด', hint: `พบข้อผิดพลาด ${store.errors.length} รายการที่ต้องแก้ก่อนจัดตาราง` }
   return { to: '/generate', label: 'จัดตาราง', hint: 'ข้อมูลพร้อมแล้ว' }
 })
+const steps = [
+  { to: '/upload', label: 'นำเข้าข้อมูล', icon: UploadCloud, detail: 'เตรียมไฟล์ CSV ทั้ง 7 ประเภท' },
+  { to: '/validate', label: 'ตรวจสอบข้อมูล', icon: ShieldCheck, detail: 'แก้ไขข้อมูลก่อนคำนวณ' },
+  { to: '/generate', label: 'จัดตาราง', icon: Cpu, detail: 'กำหนดเงื่อนไขและเริ่มประมวลผล' },
+  { to: '/timetable', label: 'ดูตารางเรียน', icon: CalendarDays, detail: 'ดูผลตามกลุ่ม ครู หรือห้อง' },
+  { to: '/export', label: 'ส่งออก', icon: Download, detail: 'ตรวจผลและดาวน์โหลดไฟล์' },
+]
 </script>
 
 <template>
-  <h1 class="text-2xl font-bold">ระบบจัดตารางเรียนอัตโนมัติ</h1>
-  <p class="text-slate-600">AI60-03 · นำเข้าข้อมูล ตรวจสอบ จัดตาราง และส่งออก output.csv</p>
-
-  <section class="card mt-4 flex flex-wrap items-center justify-between gap-4">
-    <div>
-      <h2 class="text-lg font-semibold">ขั้นตอนถัดไป</h2>
-      <p class="text-slate-600">{{ next.hint }}</p>
+  <div class="workspace">
+    <p class="section-label">พื้นที่ทำงาน / AI60-03</p>
+    <h1 class="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">ภาพรวมการจัดตารางเรียน</h1>
+    <p class="mt-2 text-slate-600">จัดการข้อมูลและติดตามความคืบหน้าของตารางเรียนในที่เดียว</p>
+    <section class="relative mt-6 overflow-hidden rounded-3xl bg-gradient-to-br from-emerald-950 via-emerald-900 to-teal-700 p-6 text-white sm:p-9">
+      <CalendarDays aria-hidden="true" class="pointer-events-none absolute -right-8 -top-12 size-64 rotate-12 text-white/10" />
+      <div class="relative max-w-2xl">
+        <span class="status-chip bg-white/15 text-emerald-50">ขั้นตอนถัดไป</span>
+        <h2 class="mt-4 text-2xl font-bold !text-white sm:text-3xl">{{ next.label }}</h2>
+        <p class="mt-2 text-emerald-100">{{ next.hint }}</p>
+        <div class="mt-6 flex flex-wrap gap-3">
+          <RouterLink :to="next.to" class="btn-ghost !border-white !text-primary-900">{{ next.label }} <ArrowRight class="size-4" /></RouterLink>
+          <RouterLink v-if="scheduleResult?.rows.length" to="/timetable" class="btn-ghost !border-white/30 !bg-white/10 !text-white">เปิดตารางล่าสุด</RouterLink>
+        </div>
+      </div>
+    </section>
+    <div class="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div class="metric"><span class="text-sm text-slate-500">ไฟล์ข้อมูล</span><p class="metric-value text-primary-900">{{ store.summary.filesReady }}<span class="text-lg text-slate-400"> / 7</span></p></div>
+      <div class="metric"><span class="text-sm text-slate-500">รายการลงทะเบียน</span><p class="metric-value">{{ store.summary.registrations }}</p></div>
+      <div class="metric"><span class="text-sm text-slate-500">คาบต่อสัปดาห์</span><p class="metric-value">{{ store.summary.periods }}</p></div>
+      <div class="metric"><span class="text-sm text-slate-500">ข้อผิดพลาด</span><p class="metric-value" :class="store.errors.length ? 'text-red-700' : 'text-primary-700'">{{ store.errors.length }}</p></div>
     </div>
-    <RouterLink :to="next.to" class="btn">{{ next.label }}</RouterLink>
-  </section>
-
-  <section class="card mt-4">
-    <h2 class="text-lg font-semibold">สถานะไฟล์ข้อมูล ({{ store.summary.filesReady }}/7)</h2>
-    <ul class="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-      <li v-for="k in TYPE_KEYS" :key="k" class="flex items-center gap-2">
-        <CheckCircle2 v-if="store.tables[k]" class="h-5 w-5 text-primary-700" />
-        <Circle v-else class="h-5 w-5 text-slate-300" />
-        <span>{{ TYPES[k].label }}</span>
-        <span class="text-sm text-slate-500">{{ store.summary.counts[k] }} แถว</span>
-      </li>
-    </ul>
-    <p v-if="store.allFilesReady" class="mt-3 text-slate-600">{{ store.summary.registrations }} รายการลงทะเบียน · {{ store.summary.periods }} คาบต่อสัปดาห์</p>
-  </section>
+    <div class="mt-5 grid gap-5 xl:grid-cols-[1.15fr_1fr]">
+      <section class="card">
+        <div class="flex items-center justify-between gap-3"><h2 class="text-lg font-bold">ความพร้อมของข้อมูล</h2><span class="status-chip bg-primary-50 text-primary-700">{{ store.summary.filesReady }}/7 ไฟล์</span></div>
+        <div class="mt-4 h-2 overflow-hidden rounded-full bg-slate-100"><div class="h-full rounded-full bg-primary-600 transition-all" :style="{width: (store.summary.filesReady / 7 * 100) + '%'}"></div></div>
+        <ul class="mt-4 divide-y divide-slate-100">
+          <li v-for="k in TYPE_KEYS" :key="k" class="flex items-center gap-3 py-3">
+            <span class="icon-tile !size-9"><FileText class="size-4" /></span>
+            <div class="min-w-0 flex-1"><p class="font-semibold">{{ TYPES[k].label }}</p><p class="text-xs text-slate-500">{{ TYPES[k].file }}</p></div>
+            <span class="text-xs text-slate-500">{{ store.summary.counts[k] }} แถว</span>
+            <CheckCircle2 v-if="store.tables[k]" class="size-5 shrink-0 text-primary-700" /><Circle v-else class="size-5 shrink-0 text-slate-300" />
+          </li>
+        </ul>
+      </section>
+      <section class="card">
+        <h2 class="text-lg font-bold">ขั้นตอนการทำงาน</h2>
+        <p class="mt-1 text-sm text-slate-500">ไปยังขั้นตอนที่ต้องการได้ทันที</p>
+        <RouterLink v-for="(s, i) in steps" :key="s.to" :to="s.to" class="mt-3 flex items-center gap-3 rounded-xl border border-slate-200 p-3 transition hover:border-emerald-300 hover:bg-primary-50">
+          <span class="icon-tile"><component :is="s.icon" class="size-5" /></span><div class="min-w-0 flex-1"><p class="font-semibold">{{ i + 1 }}. {{ s.label }}</p><p class="text-xs text-slate-500">{{ s.detail }}</p></div><ArrowRight class="size-4 shrink-0 text-slate-400" />
+        </RouterLink>
+      </section>
+    </div>
+  </div>
 </template>
