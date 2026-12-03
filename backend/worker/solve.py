@@ -7,12 +7,48 @@ from ortools.sat.python import cp_model
 
 DAY_ORDER = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']
 
+RULE_LABELS = {
+    'A': 'เงื่อนไข A (ประเภทห้อง Theory/Lab)',
+    'B': 'เงื่อนไข B (ประชุมหัวหน้า อังคาร คาบ 8)',
+    'C': 'เงื่อนไข C (โฮมรูม HR01 โดยครูที่ปรึกษา)',
+    'D': 'เงื่อนไข D (กิจกรรม ACT01 พุธ คาบ 8–9)',
+    'E': 'เงื่อนไข E (ปฏิบัติต่อเนื่องเป็นบล็อกเดียว)',
+}
+
+
+class BoundedPolishCallback(cp_model.CpSolverSolutionCallback):
+    """Allow brief soft-objective optimization polish after the first feasible solution without stalling."""
+
+    def __init__(self, polish_seconds=0.35):
+        super().__init__()
+        self._polish_seconds = polish_seconds
+        self._first_solution_time = None
+        self.solution_count = 0
+
+    def on_solution_callback(self):
+        self.solution_count += 1
+        now = time.perf_counter()
+        if self._first_solution_time is None:
+            self._first_solution_time = now
+        elif (now - self._first_solution_time) >= self._polish_seconds:
+            self.StopSearch()
+
 
 def parse_int(val, default=0):
     try:
         return int(str(val).strip())
     except Exception:
         return default
+
+
+def make_diag(code, problem, where, how_to_fix):
+    return {
+        'code': code,
+        'message': problem,
+        'problem': problem,
+        'where': where,
+        'howToFix': how_to_fix,
+    }
 
 
 def build_timeline(timeslot_rows):
@@ -32,7 +68,7 @@ def build_timeline(timeslot_rows):
     day_to_idx = {d: i for i, d in enumerate(days_sorted)}
 
     max_period = max((parse_int(r.get('period'), 0) for r in timeslot_rows), default=10)
-    stride = max_period + 3  # gap between days prevents cross-day intervals
+    stride = max_period + 3
 
     slot_by_pos = {}
     pos_by_day_period = {}
@@ -83,6 +119,7 @@ def _build_events(
     rule_d,
     rule_e,
     pack_non_mandatory_blocks,
+    max_period_cap=None,
 ):
     diagnostics = []
     events = []
@@ -96,79 +133,115 @@ def _build_events(
         seen_reg.add((gid, sid))
 
         if gid not in groups or sid not in subjects:
-            diagnostics.append({
-                'code': 'INVALID_REGISTRATION',
-                'message': f'ไม่พบกลุ่ม {gid} หรือวิชา {sid} ในข้อมูลหลัก',
-            })
+            diagnostics.append(
+                make_diag(
+                    'INVALID_REGISTRATION',
+                    f'ไม่พบกลุ่มเรียน "{gid}" หรือรายวิชา "{sid}" ในข้อมูลหลัก (H8)',
+                    {'table': 'register.csv', 'groupId': gid, 'subjectId': sid, 'rule': 'H8'},
+                    f'เพิ่มกลุ่ม "{gid}" ใน student_group.csv และวิชา "{sid}" ใน subject.csv หรือแก้ไขแถวใน register.csv',
+                )
+            )
             continue
 
         group = groups[gid]
         subj = subjects[sid]
         total = subj['total']
         if total <= 0:
-            diagnostics.append({
-                'code': 'ZERO_PERIOD_SUBJECT',
-                'message': f'วิชา {sid} มีจำนวนคาบรวม 0 คาบ',
-            })
+            diagnostics.append(
+                make_diag(
+                    'ZERO_PERIOD_SUBJECT',
+                    f'รายวิชา "{sid}" มีจำนวนคาบรวม (theory + practice) เท่ากับ 0 คาบ',
+                    {'table': 'subject.csv', 'subjectId': sid, 'groupId': gid, 'rule': 'H1'},
+                    f'แก้ไขค่า theory หรือ practice ของวิชา "{sid}" ใน subject.csv ให้รวมกันมากกว่า 0',
+                )
+            )
             continue
 
-        # Eligible teachers (H6 + optional C)
         cand_teachers = list(eligible_teachers.get(sid, []))
         if rule_c and sid == 'HR01':
             adv = group['advisor']
             if adv in cand_teachers:
                 cand_teachers = [adv]
             else:
-                diagnostics.append({
-                    'code': 'ADVISOR_NOT_ELIGIBLE_FOR_HR01',
-                    'message': f'กลุ่ม {gid} ครูที่ปรึกษา {adv} ไม่มีสิทธิ์สอน HR01 ใน teach.csv (เงื่อนไข C + H6)',
-                    'groupId': gid,
-                    'subjectId': sid,
-                    'advisor': adv,
-                })
+                diagnostics.append(
+                    make_diag(
+                        'ADVISOR_NOT_ELIGIBLE_FOR_HR01',
+                        f'กลุ่ม {gid} มีครูที่ปรึกษา {adv or "(ว่าง)"} ซึ่งไม่มีสิทธิ์สอน HR01 ใน teach.csv (ขัดเงื่อนไข C + H6)',
+                        {
+                            'table': 'teach.csv / student_group.csv',
+                            'groupId': gid,
+                            'subjectId': 'HR01',
+                            'teacherId': adv,
+                            'rule': 'C',
+                        },
+                        f'เพิ่มคู่ ({adv}, HR01) ใน teach.csv หรือเปลี่ยนครูที่ปรึกษาของกลุ่ม {gid} ให้เป็นผู้มีสิทธิ์สอน HR01 หรือปิดเงื่อนไข C',
+                    )
+                )
                 cand_teachers = []
 
-        if not cand_teachers:
-            diagnostics.append({
-                'code': 'NO_ELIGIBLE_TEACHER',
-                'message': f'ไม่มีครูที่มีสิทธิ์สอนวิชา {sid} ให้กลุ่ม {gid}',
-                'groupId': gid,
-                'subjectId': sid,
-            })
+        if not cand_teachers and not (rule_c and sid == 'HR01'):
+            diagnostics.append(
+                make_diag(
+                    'NO_ELIGIBLE_TEACHER',
+                    f'ไม่มีครูที่มีสิทธิ์สอนวิชา {sid} ให้กลุ่ม {gid} (H6)',
+                    {'table': 'teach.csv', 'groupId': gid, 'subjectId': sid, 'rule': 'H6'},
+                    f'เพิ่มครูผู้มีสิทธิ์สอนวิชา {sid} อย่างน้อย 1 คนใน teach.csv',
+                )
+            )
 
-        # Eligible rooms (H7 + optional A)
+        needed_type = None
+        if rule_a and sid not in ('HR01', 'ACT01'):
+            needed_type = 'Lab' if subj['practice'] > 0 else 'Theory'
+
         cand_rooms = []
         for rid, room in rooms.items():
             if room['capacity'] < group['student_count']:
                 continue
-            if rule_a and sid not in ('HR01', 'ACT01'):
-                needed_type = 'Lab' if subj['practice'] > 0 else 'Theory'
-                if room['room_type'] != needed_type:
-                    continue
+            if needed_type and room['room_type'] != needed_type:
+                continue
             cand_rooms.append(rid)
 
         if not cand_rooms:
-            diagnostics.append({
-                'code': 'NO_ELIGIBLE_ROOM',
-                'message': f'ไม่มีห้องเรียนที่รองรับกลุ่ม {gid} ({group["student_count"]} คน) สำหรับวิชา {sid}',
-                'groupId': gid,
-                'subjectId': sid,
-            })
+            rule_ref = 'A + H7' if needed_type else 'H7'
+            type_desc = f'ประเภท {needed_type} ' if needed_type else ''
+            diagnostics.append(
+                make_diag(
+                    'NO_ELIGIBLE_ROOM',
+                    f'ไม่มีห้องเรียน{type_desc}ที่จุผู้เรียนได้ >= {group["student_count"]} คน สำหรับกลุ่ม {gid} วิชา {sid} ({rule_ref})',
+                    {
+                        'table': 'room.csv',
+                        'groupId': gid,
+                        'subjectId': sid,
+                        'studentCount': group['student_count'],
+                        'requiredRoomType': needed_type or 'Any',
+                        'rule': rule_ref,
+                    },
+                    (
+                        f'เพิ่มห้องประเภท {needed_type} ที่มีความจุ >= {group["student_count"]} ใน room.csv, ปรับความจุห้อง, หรือปิดเงื่อนไข A'
+                        if needed_type
+                        else f'เพิ่มห้องเรียนหรือปรับความจุใน room.csv ให้ >= {group["student_count"]} ที่นั่ง'
+                    ),
+                )
+            )
 
-        # Block decomposition:
-        # 1. Mandatory activity block (D)
-        # 2. Mandatory consecutive practice block (E)
-        # 3. Optional contiguous packing in Stage 1 (relaxed to unit events in Stage 2 if needed)
         if rule_d and sid == 'ACT01':
             wed_p8 = pos_by_day_period.get(('Wed', 8))
             wed_p9 = pos_by_day_period.get(('Wed', 9))
             if wed_p8 is None or wed_p9 is None or wed_p9 != wed_p8 + 1 or total != 2:
-                diagnostics.append({
-                    'code': 'ACTIVITY_SLOT_UNAVAILABLE',
-                    'message': f'ไม่สามารถล็อก ACT01 วันพุธ คาบ 8–9 สำหรับกลุ่ม {gid} (total={total})',
-                    'groupId': gid,
-                    'subjectId': sid,
-                })
+                diagnostics.append(
+                    make_diag(
+                        'ACTIVITY_SLOT_UNAVAILABLE',
+                        f'ไม่สามารถล็อก ACT01 วันพุธ คาบ 8–9 สำหรับกลุ่ม {gid} ได้ (total={total}, ตรวจสอบช่วงเวลา Wed คาบ 8–9)',
+                        {
+                            'table': 'timeslot.csv / subject.csv',
+                            'groupId': gid,
+                            'subjectId': 'ACT01',
+                            'slot': 'Wed P8-P9',
+                            'rule': 'D',
+                        },
+                        'ตรวจสอบว่า timeslot.csv มีวัน Wed คาบ 8 และ 9 และวิชา ACT01 มีคาบรวม 2 คาบ หรือปิดเงื่อนไข D',
+                    )
+                )
                 starts = []
             else:
                 starts = [wed_p8]
@@ -184,14 +257,22 @@ def _build_events(
                 'reg_key': (gid, sid),
             })
         elif rule_e and subj['practice'] > 0 and sid != 'ACT01':
-            starts = get_valid_starts(total)
+            starts = get_valid_starts(total, max_period_cap)
             if not starts:
-                diagnostics.append({
-                    'code': 'NO_CONSECUTIVE_BLOCK_SLOT',
-                    'message': f'ไม่มีช่วงเวลาติดกันยาว {total} คาบที่ไม่ข้ามคาบพักสำหรับวิชา {sid}',
-                    'groupId': gid,
-                    'subjectId': sid,
-                })
+                diagnostics.append(
+                    make_diag(
+                        'NO_CONSECUTIVE_BLOCK_SLOT',
+                        f'ไม่มีช่วงเวลาติดกันยาว {total} คาบที่ไม่ข้ามคาบพัก (คาบ 5) สำหรับกลุ่ม {gid} วิชา {sid} (เงื่อนไข E)',
+                        {
+                            'table': 'timeslot.csv / subject.csv',
+                            'groupId': gid,
+                            'subjectId': sid,
+                            'blockLength': total,
+                            'rule': 'E',
+                        },
+                        f'เพิ่มช่วงเวลาต่อเนื่องยาวอย่างน้อย {total} คาบในวันเดียวกันใน timeslot.csv, ตรวจสอบค่า theory+practice ของ {sid}, หรือปิดเงื่อนไข E',
+                    )
+                )
             events.append({
                 'event_id': f'ev_{gid}_{sid}_blk',
                 'group_id': gid,
@@ -203,20 +284,20 @@ def _build_events(
                 'kind': 'practice_block',
                 'reg_key': (gid, sid),
             })
-        elif pack_non_mandatory_blocks and total > 1 and len(get_valid_starts(total)) > 0:
+        elif pack_non_mandatory_blocks and total > 1 and len(get_valid_starts(total, max_period_cap)) > 0:
             events.append({
                 'event_id': f'ev_{gid}_{sid}_pack',
                 'group_id': gid,
                 'subject_id': sid,
                 'length': total,
-                'valid_starts': get_valid_starts(total),
+                'valid_starts': get_valid_starts(total, max_period_cap),
                 'teachers': cand_teachers,
                 'rooms': cand_rooms,
                 'kind': 'packed_block',
                 'reg_key': (gid, sid),
             })
         else:
-            starts = get_valid_starts(1)
+            starts = get_valid_starts(1, max_period_cap)
             for unit_idx in range(total):
                 events.append({
                     'event_id': f'ev_{gid}_{sid}_u{unit_idx + 1}',
@@ -234,9 +315,455 @@ def _build_events(
     return events, diagnostics
 
 
-def _solve_cp_model(*, events, teachers, timeline, rule_b, seed, time_limit, num_workers):
+def _diagnose_combinatorial_infeasibility(
+    *,
+    events,
+    teachers,
+    rooms,
+    groups,
+    subjects,
+    eligible_teachers,
+    register_raw,
+    timeline,
+    rules_enabled,
+    pos_by_day_period,
+    get_valid_starts,
+    seed,
+    num_workers,
+):
+    """
+    Pinpoint WHY CP-SAT failed, WHERE the bottleneck/conflict occurred, and HOW TO FIX it:
+    1) Aggregate capacity/demand bottleneck checks (groups, teachers, rooms, ACT01 concurrency, HR01 advisor)
+    2) Single-rule conflict isolation (checks which enabled rule A-E causes infeasibility)
+    3) Slack-minimization CP-SAT pass to identify exact unschedulable (group_id, subject_id) blocks
+    """
+    findings = []
+    slot_by_pos = timeline['slot_by_pos']
+    teaching_slots = [m for m in slot_by_pos.values() if m['period'] != 5]
+    total_teaching_slots = len(teaching_slots)
+    max_group_weekly_cap = sum(
+        min(10, sum(1 for m in teaching_slots if m['day'] == d)) for d in timeline['days']
+    )
+
+    # 1A. Group workload overflow
+    group_demand = defaultdict(int)
+    for ev in events:
+        group_demand[ev['group_id']] += ev['length']
+    for gid, demand in sorted(group_demand.items()):
+        if demand > max_group_weekly_cap:
+            findings.append(
+                make_diag(
+                    'GROUP_WORKLOAD_OVERFLOW',
+                    f'กลุ่ม {gid} มีภาระเรียนรวม {demand} คาบ/สัปดาห์ ซึ่งเกินจำนวนคาบสูงสุดที่จัดได้ ({max_group_weekly_cap} คาบ/สัปดาห์ ตาม H2+H3)',
+                    {'table': 'register.csv / timeslot.csv', 'groupId': gid, 'requiredPeriods': demand, 'availableSlots': max_group_weekly_cap, 'rule': 'H1 + H2 + H3'},
+                    f'ลดจำนวนวิชาหรือคาบเรียนของกลุ่ม {gid} ให้ไม่เกิน {max_group_weekly_cap} คาบ หรือเพิ่มช่วงเวลาเรียนใน timeslot.csv',
+                )
+            )
+
+    # 1B. Single-teacher forced overload (events with only 1 eligible teacher)
+    forced_teacher_demand = defaultdict(int)
+    forced_teacher_subjects = defaultdict(set)
+    for ev in events:
+        if len(ev['teachers']) == 1:
+            tid = ev['teachers'][0]
+            forced_teacher_demand[tid] += ev['length']
+            forced_teacher_subjects[tid].add(ev['subject_id'])
+
+    tue_p8_exists = ('Tue', 8) in pos_by_day_period
+    for tid, demand in sorted(forced_teacher_demand.items()):
+        avail = total_teaching_slots - (
+            1 if rules_enabled['B'] and teachers.get(tid, {}).get('role') == 'Leader' and tue_p8_exists else 0
+        )
+        if demand > avail:
+            subjs = sorted(forced_teacher_subjects[tid])
+            findings.append(
+                make_diag(
+                    'TEACHER_WORKLOAD_OVERFLOW',
+                    f'ครู {tid} ต้องรับภาระสอนบังคับรวม {demand} คาบ เกินจำนวนคาบว่างทั้งหมดที่มี ({avail} คาบ) ในวิชา {", ".join(subjs)}',
+                    {'table': 'teach.csv / teacher.csv', 'teacherId': tid, 'subjects': subjs, 'requiredPeriods': demand, 'availableSlots': avail, 'rule': 'H4 + H6'},
+                    f'เพิ่มครูผู้มีสิทธิ์สอนคนอื่นใน teach.csv ให้กับวิชา {", ".join(subjs)} เพื่อช่วยแบ่งภาระจากครู {tid}',
+                )
+            )
+
+    # 1C. ACT01 concurrent bottleneck when Rule D is ON (all groups run simultaneously Wed P8-P9)
+    if rules_enabled['D']:
+        act_events = [ev for ev in events if ev['subject_id'] == 'ACT01']
+        if act_events:
+            act_teachers = sorted({t for ev in act_events for t in ev['teachers']})
+            act_rooms = sorted({r for ev in act_events for r in ev['rooms']})
+            if len(act_teachers) < len(act_events):
+                findings.append(
+                    make_diag(
+                        'ACT01_TEACHER_SHORTAGE',
+                        f'เงื่อนไข D บังคับให้ {len(act_events)} กลุ่มเรียน ACT01 พร้อมกันในวันพุธ คาบ 8–9 แต่มีครูผู้มีสิทธิ์สอน ACT01 เพียง {len(act_teachers)} คน ({", ".join(act_teachers)})',
+                        {'table': 'teach.csv', 'subjectId': 'ACT01', 'slot': 'Wed P8-P9', 'groupsCount': len(act_events), 'eligibleTeachersCount': len(act_teachers), 'rule': 'D + H4'},
+                        f'เพิ่มครูผู้มีสิทธิ์สอน ACT01 ใน teach.csv ให้ได้อย่างน้อย {len(act_events)} คน หรือปิดเงื่อนไข D',
+                    )
+                )
+            if len(act_rooms) < len(act_events):
+                findings.append(
+                    make_diag(
+                        'ACT01_ROOM_SHORTAGE',
+                        f'เงื่อนไข D บังคับให้ {len(act_events)} กลุ่มเรียน ACT01 พร้อมกันในวันพุธ คาบ 8–9 แต่มีห้องเรียนที่รองรับได้เพียง {len(act_rooms)} ห้อง',
+                        {'table': 'room.csv', 'subjectId': 'ACT01', 'slot': 'Wed P8-P9', 'groupsCount': len(act_events), 'eligibleRoomsCount': len(act_rooms), 'rule': 'D + H5 + H7'},
+                        f'เพิ่มห้องเรียนที่มีความจุเพียงพอใน room.csv ให้ได้อย่างน้อย {len(act_events)} ห้อง หรือปิดเงื่อนไข D',
+                    )
+                )
+
+    # 1D. Room-pool total capacity/type demand overflow
+    if total_teaching_slots > 0:
+        for rtype in (['Theory', 'Lab', 'Any'] if rules_enabled['A'] else ['Any']):
+            if rtype == 'Any':
+                req_p = sum(ev['length'] for ev in events)
+                cap_p = len(rooms) * total_teaching_slots
+            else:
+                req_p = sum(
+                    ev['length']
+                    for ev in events
+                    if ev['subject_id'] not in ('HR01', 'ACT01')
+                    and (('Lab' if subjects[ev['subject_id']]['practice'] > 0 else 'Theory') == rtype)
+                )
+                cap_p = sum(1 for rm in rooms.values() if rm['room_type'] == rtype) * total_teaching_slots
+            if req_p > cap_p:
+                findings.append(
+                    make_diag(
+                        'ROOM_POOL_OVERFLOW',
+                        f'ความต้องการใช้ห้องประเภท {rtype} รวม {req_p} คาบ เกินความจุรวมของห้องที่มีทั้งหมด ({cap_p} คาบ-ห้อง)',
+                        {'table': 'room.csv', 'roomType': rtype, 'requiredPeriods': req_p, 'roomSlotCapacity': cap_p, 'rule': 'A + H5' if rtype != 'Any' else 'H5'},
+                        f'เพิ่มห้องประเภท {rtype} ใน room.csv, เพิ่มช่วงเวลาใน timeslot.csv, หรือปิดเงื่อนไข A',
+                    )
+                )
+
+    # 2. Single-rule conflict isolation (when any optional rules A-E are active)
+    active_rules = [k for k, v in rules_enabled.items() if v]
+    if active_rules:
+        relaxable_rules = []
+        for r_key in active_rules:
+            test_rules = dict(rules_enabled)
+            test_rules[r_key] = False
+            ev_try, diag_try = _build_events(
+                register_raw=register_raw,
+                groups=groups,
+                subjects=subjects,
+                eligible_teachers=eligible_teachers,
+                rooms=rooms,
+                pos_by_day_period=pos_by_day_period,
+                get_valid_starts=get_valid_starts,
+                rule_a=test_rules['A'],
+                rule_c=test_rules['C'],
+                rule_d=test_rules['D'],
+                rule_e=test_rules['E'],
+                pack_non_mandatory_blocks=False,
+                max_period_cap=None,
+            )
+            if not diag_try:
+                st, _, _ = _solve_cp_model(
+                    events=ev_try,
+                    teachers=teachers,
+                    timeline=timeline,
+                    rule_b=test_rules['B'],
+                    seed=seed,
+                    time_limit=1.2,
+                    num_workers=num_workers,
+                    balance_teachers=False,
+                    penalize_after_10=False,
+                    polish_sec=0,
+                )
+                if st in ('OPTIMAL', 'FEASIBLE'):
+                    relaxable_rules.append(r_key)
+
+        if relaxable_rules:
+            labels = [RULE_LABELS[k] for k in relaxable_rules]
+            findings.append(
+                make_diag(
+                    'RULE_CONFLICT_ISOLATED',
+                    f'พบจุดขัดแย้งหลักอยู่ที่ {", ".join(labels)} — หากปิดเงื่อนไขข้อใดข้อหนึ่งดังกล่าวจะสามารถจัดตารางได้สำเร็จ',
+                    {'rules': relaxable_rules, 'enabledRules': active_rules},
+                    f'ตรวจสอบข้อมูลที่เกี่ยวข้องกับ {", ".join(labels)} (เช่น ความจุ/ประเภทห้อง ครูผู้มีสิทธิ์สอน หรือช่วงเวลาล็อก) หรือทดลองปิดเงื่อนไข {", ".join(relaxable_rules)}',
+                )
+            )
+        else:
+            # Check if Baseline (all A-E off) works
+            ev_base, diag_base = _build_events(
+                register_raw=register_raw,
+                groups=groups,
+                subjects=subjects,
+                eligible_teachers=eligible_teachers,
+                rooms=rooms,
+                pos_by_day_period=pos_by_day_period,
+                get_valid_starts=get_valid_starts,
+                rule_a=False,
+                rule_c=False,
+                rule_d=False,
+                rule_e=False,
+                pack_non_mandatory_blocks=False,
+                max_period_cap=None,
+            )
+            if not diag_base:
+                st_b, _, _ = _solve_cp_model(
+                    events=ev_base,
+                    teachers=teachers,
+                    timeline=timeline,
+                    rule_b=False,
+                    seed=seed,
+                    time_limit=1.2,
+                    num_workers=num_workers,
+                    balance_teachers=False,
+                    penalize_after_10=False,
+                    polish_sec=0,
+                )
+                if st_b in ('OPTIMAL', 'FEASIBLE'):
+                    findings.append(
+                        make_diag(
+                            'MULTI_RULE_INTERACTION_CONFLICT',
+                            f'เงื่อนไขพื้นฐาน (H1–H8) จัดได้ แต่การเปิดเงื่อนไขพิเศษพร้อมกัน ({", ".join(active_rules)}) ทำให้เกิดข้อขัดแย้งร่วมกัน',
+                            {'enabledRules': active_rules},
+                            f'ทดลองเปิดเงื่อนไขทีละข้อจาก {", ".join(active_rules)} หรือเพิ่มจำนวนครู/ห้องเรียนให้รองรับเงื่อนไขร่วมกันได้',
+                        )
+                    )
+
+    # 3. Slack-minimization CP-SAT pass: find exact unschedulable (group_id, subject_id) blocks
+    unplaced = _find_unschedulable_events(
+        events=events,
+        teachers=teachers,
+        timeline=timeline,
+        rule_b=rules_enabled['B'],
+        seed=seed,
+        num_workers=num_workers,
+        time_limit=1.5,
+    )
+    if unplaced:
+        samples = [
+            f"{ev['group_id']} วิชา {ev['subject_id']} ({ev['length']} คาบ, ครูที่มีสิทธิ์: {', '.join(ev['teachers'][:4])}, ห้องที่รองรับ: {len(ev['rooms'])} ห้อง)"
+            for ev in unplaced[:5]
+        ]
+        findings.append(
+            make_diag(
+                'UNSCHEDULABLE_BLOCKS_PINPOINTED',
+                f'ไม่สามารถจัดลงตารางได้ {len(unplaced)} รายการ โดยจุดที่ติดขัดคือ: {"; ".join(samples)}',
+                {
+                    'table': 'register.csv / teach.csv / room.csv',
+                    'unplacedBlocks': [
+                        {
+                            'groupId': ev['group_id'],
+                            'subjectId': ev['subject_id'],
+                            'length': ev['length'],
+                            'eligibleTeachers': ev['teachers'],
+                            'eligibleRoomsCount': len(ev['rooms']),
+                        }
+                        for ev in unplaced[:10]
+                    ],
+                },
+                'เพิ่มครูผู้มีสิทธิ์สอนใน teach.csv, เพิ่มห้องเรียนที่รองรับความจุ/ประเภทใน room.csv, เพิ่มช่วงเวลาใน timeslot.csv, หรือผ่อนคลายเงื่อนไขที่ขัดแย้งสำหรับกลุ่ม/วิชาดังกล่าว',
+            )
+        )
+
+    if not findings:
+        findings.append(
+            make_diag(
+                'SOLVER_INFEASIBLE',
+                'ไม่พบตารางที่สอดคล้องกับข้อกำหนดทั้งหมดพร้อมกันได้ (INFEASIBLE)',
+                {'enabledRules': active_rules},
+                'ตรวจสอบความแน่นของภาระครู ห้องเรียน และเงื่อนไขพิเศษที่เปิดอยู่ แล้วลองลดเงื่อนไขทีละข้อเพื่อตรวจหาจุดชน',
+            )
+        )
+
+    return findings
+
+
+def _find_unschedulable_events(*, events, teachers, timeline, rule_b, seed, num_workers, time_limit=1.5):
+    """Run a fast optional-event CP-SAT pass maximizing scheduled events to pinpoint exact failing blocks."""
     slot_by_pos = timeline['slot_by_pos']
     pos_by_day_period = timeline['pos_by_day_period']
+    max_dataset_period = timeline['max_period']
+
+    model = cp_model.CpModel()
+    active_bools = {}
+    group_ivs = defaultdict(list)
+    teacher_ivs = defaultdict(list)
+    room_ivs = defaultdict(list)
+    day_load_terms = defaultdict(list)
+
+    non_lunch_per_day = defaultdict(int)
+    for meta in slot_by_pos.values():
+        if meta['period'] != 5:
+            non_lunch_per_day[meta['day']] += 1
+    need_daily_cap = any(cnt > 10 for cnt in non_lunch_per_day.values())
+
+    for ev in events:
+        if not ev['valid_starts'] or not ev['teachers'] or not ev['rooms']:
+            continue
+        eid = ev['event_id']
+        L = ev['length']
+        gid = ev['group_id']
+
+        placed = model.NewBoolVar(f'pl_{eid}')
+        active_bools[eid] = placed
+
+        s_var = model.NewIntVarFromDomain(
+            cp_model.Domain.FromValues(ev['valid_starts']),
+            f'ds_{eid}',
+        )
+        group_ivs[gid].append(model.NewOptionalFixedSizeIntervalVar(s_var, L, placed, f'dg_{eid}'))
+
+        if need_daily_cap:
+            ev_day_bools = []
+            for d_idx, day_name in enumerate(timeline['days']):
+                d_lo = d_idx * timeline['stride']
+                d_hi = d_lo + max_dataset_period - 1
+                in_day = model.NewBoolVar(f'dind_{eid}_{day_name}')
+                model.AddLinearConstraint(s_var, d_lo, d_hi).OnlyEnforceIf(in_day)
+                ev_day_bools.append(in_day)
+                day_load_terms[(gid, day_name)].append((in_day, L))
+            model.Add(sum(ev_day_bools) == placed)
+
+        t_vars = []
+        for tid in ev['teachers']:
+            b = model.NewBoolVar(f'dt_{eid}_{tid}')
+            t_vars.append(b)
+            teacher_ivs[tid].append(model.NewOptionalFixedSizeIntervalVar(s_var, L, b, f'dti_{eid}_{tid}'))
+        model.Add(sum(t_vars) == placed)
+
+        r_vars = []
+        for rid in ev['rooms']:
+            b = model.NewBoolVar(f'dr_{eid}_{rid}')
+            r_vars.append(b)
+            room_ivs[rid].append(model.NewOptionalFixedSizeIntervalVar(s_var, L, b, f'dri_{eid}_{rid}'))
+        model.Add(sum(r_vars) == placed)
+
+    if rule_b:
+        tue_p8 = pos_by_day_period.get(('Tue', 8))
+        if tue_p8 is not None:
+            for tid, tinfo in teachers.items():
+                if tinfo['role'] == 'Leader' and tid in teacher_ivs:
+                    teacher_ivs[tid].append(model.NewFixedSizeIntervalVar(tue_p8, 1, f'dlm_{tid}'))
+
+    for ivs in group_ivs.values():
+        if len(ivs) > 1:
+            model.AddNoOverlap(ivs)
+    for ivs in teacher_ivs.values():
+        if len(ivs) > 1:
+            model.AddNoOverlap(ivs)
+    for ivs in room_ivs.values():
+        if len(ivs) > 1:
+            model.AddNoOverlap(ivs)
+    if need_daily_cap:
+        for terms in day_load_terms.values():
+            model.Add(sum(v * w for v, w in terms) <= 10)
+
+    if not active_bools:
+        return list(events)
+
+    model.Maximize(sum(active_bools.values()))
+
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = time_limit
+    solver.parameters.num_search_workers = num_workers
+    solver.parameters.random_seed = seed
+    st = solver.Solve(model)
+    if st not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        return []
+
+    return [ev for ev in events if ev['event_id'] not in active_bools or solver.Value(active_bools[ev['event_id']]) == 0]
+
+
+def _build_explainable_notices(
+    *,
+    out_rows,
+    out_events,
+    timeline,
+    rules_enabled,
+    strategy,
+):
+    """Build transparent Thai + structured explanations of period-10 fit, late slots, and soft quality."""
+    max_dataset_period = timeline['max_period']
+    late_after_10 = [r for r in out_rows if r['period'] > 10]
+    late_after_8 = [
+        r for r in out_rows
+        if r['period'] > 8 and not (rules_enabled.get('D') and r['subject_id'] == 'ACT01')
+    ]
+
+    teacher_loads = defaultdict(int)
+    group_day_loads = defaultdict(int)
+    for r in out_rows:
+        teacher_loads[r['teacher_id']] += 1
+        group_day_loads[(r['group_id'], r['day'])] += 1
+
+    max_teacher_load = max(teacher_loads.values(), default=0)
+    min_teacher_load = min(teacher_loads.values(), default=0)
+    max_group_day_load = max(group_day_loads.values(), default=0)
+
+    notices = []
+
+    if max_dataset_period <= 10:
+        notices.append({
+            'level': 'info',
+            'code': 'WITHIN_10_PERIODS',
+            'message': f'จัดตารางทั้งหมด {len(out_rows)} คาบได้ครบภายในคาบ 1–{max_dataset_period} (ไม่เกิน 10 คาบ/วันต่อกลุ่มตาม H3, สูงสุด {max_group_day_load} คาบ/วัน, ภาระครูสูงสุด {max_teacher_load} คาบ/สัปดาห์)',
+        })
+    elif len(late_after_10) == 0:
+        notices.append({
+            'level': 'info',
+            'code': 'FIT_WITHIN_10_PERIODS_SOFT',
+            'message': f'ชุดข้อมูลมีช่วงเวลาถึงคาบ {max_dataset_period} แต่ AI จัดทั้งหมด {len(out_rows)} คาบให้อยู่ภายในคาบ 1–10 ได้ครบโดยไม่ต้องใช้คาบเกิน 10',
+        })
+    else:
+        affected_groups = sorted({r['group_id'] for r in late_after_10})
+        affected_examples = [
+            f"{r['group_id']} วิชา {r['subject_id']} ({r['day']} คาบ {r['period']} ครู {r['teacher_id']} ห้อง {r['room_id']})"
+            for r in late_after_10[:5]
+        ]
+        active_labels = [k for k, v in rules_enabled.items() if v]
+        reason_hint = (
+            f'เนื่องจากภาระงาน/การชนกันของครู ห้องเรียน หรือเงื่อนไขที่เปิด ({", ".join(active_labels)}) '
+            'ทำให้ไม่สามารถจัดทุกคาบไว้ในคาบ 1–10 ได้ทั้งหมด แต่ยังคงไม่เกิน 10 คาบ/วันตาม H3'
+            if active_labels
+            else 'เนื่องจากภาระงานหรือการชนกันของครูและห้องเรียนในช่วงคาบ 1–10 แต่ยังคงไม่เกิน 10 คาบ/วันตาม H3'
+        )
+        notices.append({
+            'level': 'warning',
+            'code': 'SPILLED_PAST_PERIOD_10',
+            'message': f'มี {len(late_after_10)} คาบ (กลุ่ม {", ".join(affected_groups)}) ที่ต้องจัดเกินคาบ 10: {reason_hint}',
+            'affectedGroups': affected_groups,
+            'examples': affected_examples,
+        })
+
+    if strategy == 'relaxed-unit-fallback':
+        notices.append({
+            'level': 'info',
+            'code': 'RELAXED_FALLBACK_USED',
+            'message': 'ระบบสลับใช้โหมดแยกคาบอัตโนมัติ (Stage 2) สำหรับวิชาที่ไม่บังคับติดกัน เนื่องจากข้อมูลมีความแน่นสูง',
+        })
+
+    soft_metrics = {
+        'maxDatasetPeriod': max_dataset_period,
+        'latePeriodsAfter10': len(late_after_10),
+        'latePeriodsAfter8': len(late_after_8),
+        'maxGroupDailyLoad': max_group_day_load,
+        'maxTeacherLoad': max_teacher_load,
+        'minActiveTeacherLoad': min_teacher_load,
+        'totalBlocks': len(out_events),
+    }
+
+    return notices, soft_metrics
+
+
+def _solve_cp_model(
+    *,
+    events,
+    teachers,
+    timeline,
+    rule_b,
+    seed,
+    time_limit,
+    num_workers,
+    balance_teachers=True,
+    penalize_after_10=False,
+    polish_sec=0.35,
+):
+    slot_by_pos = timeline['slot_by_pos']
+    pos_by_day_period = timeline['pos_by_day_period']
+    max_dataset_period = timeline['max_period']
 
     model = cp_model.CpModel()
     start_vars = {}
@@ -247,6 +774,8 @@ def _solve_cp_model(*, events, teachers, timeline, rule_b, seed, time_limit, num
     room_intervals = defaultdict(list)
     reg_events = defaultdict(list)
     day_load_terms = defaultdict(list)
+    teacher_load_terms = defaultdict(list)
+    soft_terms = []
 
     non_lunch_per_day = defaultdict(int)
     for meta in slot_by_pos.values():
@@ -273,14 +802,24 @@ def _solve_cp_model(*, events, teachers, timeline, rule_b, seed, time_limit, num
             ev_day_bools = []
             for d_idx, day_name in enumerate(timeline['days']):
                 d_lo = d_idx * timeline['stride']
-                d_hi = d_lo + timeline['max_period'] - 1
+                d_hi = d_lo + max_dataset_period - 1
                 in_day = model.NewBoolVar(f'inday_{eid}_{day_name}')
                 model.AddLinearConstraint(s_var, d_lo, d_hi).OnlyEnforceIf(in_day)
                 ev_day_bools.append(in_day)
                 day_load_terms[(gid, day_name)].append((in_day, L))
             model.AddExactlyOne(ev_day_bools)
 
-        # Teacher assignment + NoOverlap (H4 + H6)
+        if penalize_after_10:
+            pen_map = {
+                pos: sum(1 for k in range(L) if slot_by_pos[pos + k]['period'] > 10)
+                for pos in ev['valid_starts']
+            }
+            vals = sorted(set(pen_map.values()))
+            if len(vals) > 1:
+                p10 = model.NewIntVarFromDomain(cp_model.Domain.FromValues(vals), f'p10_{eid}')
+                model.AddAllowedAssignments([s_var, p10], [(pos, v) for pos, v in pen_map.items()])
+                soft_terms.append(p10 * 100)
+
         t_vars = []
         for tid in ev['teachers']:
             b = model.NewBoolVar(f't_{eid}_{tid}')
@@ -288,9 +827,9 @@ def _solve_cp_model(*, events, teachers, timeline, rule_b, seed, time_limit, num
             t_vars.append(b)
             t_iv = model.NewOptionalFixedSizeIntervalVar(s_var, L, b, f't_iv_{eid}_{tid}')
             teacher_intervals[tid].append(t_iv)
+            teacher_load_terms[tid].append((b, L))
         model.AddExactlyOne(t_vars)
 
-        # Room assignment + NoOverlap (H5 + H7 + A)
         r_vars = []
         for rid in ev['rooms']:
             b = model.NewBoolVar(f'r_{eid}_{rid}')
@@ -300,7 +839,6 @@ def _solve_cp_model(*, events, teachers, timeline, rule_b, seed, time_limit, num
             room_intervals[rid].append(r_iv)
         model.AddExactlyOne(r_vars)
 
-    # Rule B: Leader meeting Tue P8
     if rule_b:
         tue_p8 = pos_by_day_period.get(('Tue', 8))
         if tue_p8 is not None:
@@ -323,18 +861,32 @@ def _solve_cp_model(*, events, teachers, timeline, rule_b, seed, time_limit, num
         for terms in day_load_terms.values():
             model.Add(sum(var * weight for var, weight in terms) <= 10)
 
-    # Symmetry breaking for split unit events of the same (group, subject)
+    if balance_teachers and teacher_load_terms:
+        max_t_cap = max(sum(w for _, w in terms) for terms in teacher_load_terms.values())
+        max_teacher_load = model.NewIntVar(0, max_t_cap, 'soft_max_teacher_load')
+        for terms in teacher_load_terms.values():
+            model.Add(sum(var * weight for var, weight in terms) <= max_teacher_load)
+        soft_terms.append(max_teacher_load)
+
     for ev_list in reg_events.values():
         if len(ev_list) > 1:
             for i in range(len(ev_list) - 1):
                 model.Add(start_vars[ev_list[i]['event_id']] < start_vars[ev_list[i + 1]['event_id']])
+
+    if soft_terms:
+        model.Minimize(sum(soft_terms))
 
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = max(0.5, time_limit)
     solver.parameters.num_search_workers = num_workers
     solver.parameters.random_seed = seed
 
-    status_code = solver.Solve(model)
+    if soft_terms and polish_sec > 0:
+        cb = BoundedPolishCallback(polish_seconds=polish_sec)
+        status_code = solver.Solve(model, cb)
+    else:
+        status_code = solver.Solve(model)
+
     status_name = solver.StatusName(status_code)
 
     if status_name not in ('OPTIMAL', 'FEASIBLE'):
@@ -402,10 +954,12 @@ def solve_schedule(payload):
     rule_c = bool(rules.get('class.homeroom', False))
     rule_d = bool(rules.get('time.activity_lock', False))
     rule_e = bool(rules.get('block.consecutive_practice', False))
+    rules_enabled = {'A': rule_a, 'B': rule_b, 'C': rule_c, 'D': rule_d, 'E': rule_e}
 
     seed = parse_int(options.get('seed', 1), 1)
     time_limit = float(options.get('timeLimitSec', 60))
     num_workers = max(1, parse_int(options.get('workers', 4), 4))
+    polish_sec = float(options.get('polishSec', 0.35))
 
     teachers_raw = tables.get('teacher', {}).get('rows', [])
     rooms_raw = tables.get('room', {}).get('rows', [])
@@ -474,11 +1028,12 @@ def solve_schedule(payload):
             seen_teach.add((tid, sid))
             eligible_teachers[sid].append(tid)
 
-    valid_starts_by_len = {}
+    valid_starts_cache = {}
 
-    def get_valid_starts(length):
-        if length in valid_starts_by_len:
-            return valid_starts_by_len[length]
+    def get_valid_starts(length, max_period_cap=None):
+        key = (length, max_period_cap)
+        if key in valid_starts_cache:
+            return valid_starts_cache[key]
         starts = []
         for pos in sorted(slot_by_pos.keys()):
             ok = True
@@ -488,13 +1043,15 @@ def solve_schedule(payload):
                 if not meta or meta['day'] != day0 or meta['period'] == 5:
                     ok = False
                     break
+                if max_period_cap is not None and meta['period'] > max_period_cap:
+                    ok = False
+                    break
             if ok:
                 starts.append(pos)
-        valid_starts_by_len[length] = starts
+        valid_starts_cache[key] = starts
         return starts
 
-    # Stage 1: Fast block-packed CP-SAT (packs multi-period subjects into contiguous blocks)
-    events_packed, diagnostics = _build_events(
+    events_full, diagnostics = _build_events(
         register_raw=register_raw,
         groups=groups,
         subjects=subjects,
@@ -507,6 +1064,7 @@ def solve_schedule(payload):
         rule_d=rule_d,
         rule_e=rule_e,
         pack_non_mandatory_blocks=True,
+        max_period_cap=None,
     )
 
     if diagnostics:
@@ -514,32 +1072,24 @@ def solve_schedule(payload):
         return {
             'status': 'INFEASIBLE',
             'solver': 'OR-Tools CP-SAT',
-            'strategy': 'block-packed',
+            'strategy': 'block-packed-soft',
             'elapsedMs': elapsed_ms,
             'seed': seed,
             'events': [],
             'rows': [],
+            'notices': [],
+            'softMetrics': None,
             'diagnosis': diagnostics,
         }
 
-    has_relaxed_candidates = any(ev['kind'] == 'packed_block' for ev in events_packed)
-    stage1_limit = min(time_limit * 0.5, 10.0) if has_relaxed_candidates else time_limit
+    status_name = 'UNKNOWN'
+    out_events = []
+    out_rows = []
+    strategy = 'block-packed-soft'
+    last_events = events_full
 
-    status_name, out_events, out_rows = _solve_cp_model(
-        events=events_packed,
-        teachers=teachers,
-        timeline=timeline,
-        rule_b=rule_b,
-        seed=seed,
-        time_limit=stage1_limit,
-        num_workers=num_workers,
-    )
-    strategy = 'block-packed'
-
-    # Stage 2: Automatic relaxation fallback ONLY if Stage 1 failed and non-mandatory blocks exist
-    if status_name not in ('OPTIMAL', 'FEASIBLE') and has_relaxed_candidates:
-        remaining = max(1.0, time_limit - (time.perf_counter() - t0))
-        events_relaxed, _ = _build_events(
+    if timeline['max_period'] > 10:
+        events_p10, diag_p10 = _build_events(
             register_raw=register_raw,
             groups=groups,
             subjects=subjects,
@@ -551,22 +1101,104 @@ def solve_schedule(payload):
             rule_c=rule_c,
             rule_d=rule_d,
             rule_e=rule_e,
-            pack_non_mandatory_blocks=False,
+            pack_non_mandatory_blocks=True,
+            max_period_cap=10,
         )
+        if not diag_p10:
+            status_name, out_events, out_rows = _solve_cp_model(
+                events=events_p10,
+                teachers=teachers,
+                timeline=timeline,
+                rule_b=rule_b,
+                seed=seed,
+                time_limit=min(time_limit * 0.35, 6.0),
+                num_workers=num_workers,
+                balance_teachers=True,
+                penalize_after_10=False,
+                polish_sec=polish_sec,
+            )
+
+    if status_name not in ('OPTIMAL', 'FEASIBLE'):
+        has_relaxed_candidates = any(ev['kind'] == 'packed_block' for ev in events_full)
+        remaining = max(1.0, time_limit - (time.perf_counter() - t0))
+        stage1_limit = min(remaining * 0.5, 10.0) if has_relaxed_candidates else remaining
+
         status_name, out_events, out_rows = _solve_cp_model(
-            events=events_relaxed,
+            events=events_full,
             teachers=teachers,
             timeline=timeline,
             rule_b=rule_b,
             seed=seed,
-            time_limit=remaining,
+            time_limit=stage1_limit,
             num_workers=num_workers,
+            balance_teachers=True,
+            penalize_after_10=(timeline['max_period'] > 10),
+            polish_sec=polish_sec,
         )
-        strategy = 'relaxed-unit-fallback'
+        strategy = 'block-packed-soft'
+        last_events = events_full
 
-    elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+        if status_name not in ('OPTIMAL', 'FEASIBLE') and has_relaxed_candidates:
+            remaining = max(1.0, time_limit - (time.perf_counter() - t0))
+            events_relaxed, _ = _build_events(
+                register_raw=register_raw,
+                groups=groups,
+                subjects=subjects,
+                eligible_teachers=eligible_teachers,
+                rooms=rooms,
+                pos_by_day_period=pos_by_day_period,
+                get_valid_starts=get_valid_starts,
+                rule_a=rule_a,
+                rule_c=rule_c,
+                rule_d=rule_d,
+                rule_e=rule_e,
+                pack_non_mandatory_blocks=False,
+                max_period_cap=None,
+            )
+            status_name, out_events, out_rows = _solve_cp_model(
+                events=events_relaxed,
+                teachers=teachers,
+                timeline=timeline,
+                rule_b=rule_b,
+                seed=seed,
+                time_limit=remaining,
+                num_workers=num_workers,
+                balance_teachers=False,
+                penalize_after_10=False,
+                polish_sec=0,
+            )
+            strategy = 'relaxed-unit-fallback'
+            last_events = events_relaxed
 
     if status_name not in ('OPTIMAL', 'FEASIBLE'):
+        if status_name == 'INFEASIBLE':
+            diag = _diagnose_combinatorial_infeasibility(
+                events=last_events,
+                teachers=teachers,
+                rooms=rooms,
+                groups=groups,
+                subjects=subjects,
+                eligible_teachers=eligible_teachers,
+                register_raw=register_raw,
+                timeline=timeline,
+                rules_enabled=rules_enabled,
+                pos_by_day_period=pos_by_day_period,
+                get_valid_starts=get_valid_starts,
+                seed=seed,
+                num_workers=num_workers,
+            )
+        else:
+            active_rules = [k for k, v in rules_enabled.items() if v]
+            diag = [
+                make_diag(
+                    f'SOLVER_{status_name}',
+                    f'หมดเวลาค้นหา ({time_limit} วินาที) โดยยังไม่ได้ข้อสรุป (UNKNOWN)',
+                    {'enabledRules': active_rules, 'timeLimitSec': time_limit, 'seed': seed},
+                    'เพิ่มเวลาค้นหา (timeLimitSec), เปลี่ยนค่า seed, หรือทดลองปิดเงื่อนไขพิเศษบางข้อเพื่อลดความซับซ้อน',
+                )
+            ]
+
+        elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
         return {
             'status': status_name,
             'solver': 'OR-Tools CP-SAT',
@@ -575,17 +1207,19 @@ def solve_schedule(payload):
             'seed': seed,
             'events': [],
             'rows': [],
-            'diagnosis': [
-                {
-                    'code': f'SOLVER_{status_name}',
-                    'message': (
-                        'ไม่พบตารางที่สอดคล้องกับเงื่อนไขทั้งหมดพร้อมกันได้ (INFEASIBLE)'
-                        if status_name == 'INFEASIBLE'
-                        else 'หมดเวลาค้นหาโดยยังไม่ได้ข้อสรุป (UNKNOWN) ลองเพิ่มเวลาหรือเปลี่ยน seed'
-                    ),
-                }
-            ],
+            'notices': [],
+            'softMetrics': None,
+            'diagnosis': diag,
         }
+
+    elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+    notices, soft_metrics = _build_explainable_notices(
+        out_rows=out_rows,
+        out_events=out_events,
+        timeline=timeline,
+        rules_enabled=rules_enabled,
+        strategy=strategy,
+    )
 
     return {
         'status': status_name,
@@ -595,6 +1229,8 @@ def solve_schedule(payload):
         'seed': seed,
         'events': out_events,
         'rows': out_rows,
+        'notices': notices,
+        'softMetrics': soft_metrics,
         'diagnosis': [],
     }
 

@@ -212,12 +212,15 @@ export function createSolveJobsRouter({ config, store, requireAuth }) {
               datasetVersion: datasetSnapshot.datasetVersion,
               seed,
               solver: result.solver || 'OR-Tools CP-SAT',
+              strategy: result.strategy || 'block-packed-soft',
               solverStatus: result.status,
               elapsedMs: result.elapsedMs,
               enabledRuleIds,
               enabledCodes,
               events: result.events || [],
               rows: result.rows || [],
+              notices: result.notices || [],
+              softMetrics: result.softMetrics || null,
               validation,
               analytics,
               datasetSnapshot,
@@ -232,12 +235,16 @@ export function createSolveJobsRouter({ config, store, requireAuth }) {
             latest.validationValid = validation.valid
             latest.totalViolations = validation.totalViolations
           } else {
+            const primary = result.diagnosis?.[0] || null
             latest.status = 'failed'
             latest.error = {
-              code: `SOLVER_${result.status || 'FAILED'}`,
+              code: primary?.code || `SOLVER_${result.status || 'FAILED'}`,
               message:
-                result.diagnosis?.[0]?.message ||
+                primary?.problem ||
+                primary?.message ||
                 'ไม่สามารถจัดตารางได้ตามเงื่อนไขที่กำหนด',
+              where: primary?.where || null,
+              howToFix: primary?.howToFix || null,
             }
           }
 

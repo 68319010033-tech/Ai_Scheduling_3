@@ -97,7 +97,7 @@ Required 7 table types (`type`): `teacher`, `room`, `student_group`, `teach`, `t
 | `POST /api/solve-jobs/:id/cancel` | — | Cancels queued/running job |
 
 - On `status === "succeeded"`, open `GET /api/schedules/:scheduleId`.
-- On `INFEASIBLE` / `UNKNOWN`, read `solverStatus` and `diagnosis[]` (distinct from worker/500 errors).
+- On `INFEASIBLE` / `UNKNOWN`, read `solverStatus`, `error` (`{ code, message, where, howToFix }`), and `diagnosis[]` (`[{ code, problem, message, where, howToFix }]` — pinpointing exact bottlenecks, conflicting rule A–E, unschedulable `(groupId, subjectId)` blocks, and concrete fix instructions).
 
 ---
 
@@ -106,7 +106,7 @@ Required 7 table types (`type`): `teacher`, `room`, `student_group`, `teach`, `t
 | Method & Path | Request | Response |
 |---|---|---|
 | `GET /api/schedules` | — | `{ schedules: [...] }` (owner's schedules) |
-| `GET /api/schedules/:id` | — | Full schedule: `events`, enriched `rows`, `validation`, `analytics` (teacher workloads, room utilization, group daily loads), `lookups` (`teachers`, `rooms`, `groups`, `subjects`, `timeslots`) |
+| `GET /api/schedules/:id` | — | Full schedule: `events`, enriched `rows`, `notices` (Thai explanations of period-10 fit / late slots), `softMetrics`, `validation`, `analytics` (teacher workloads, room utilization, group daily loads), `lookups` (`teachers`, `rooms`, `groups`, `subjects`, `timeslots`) |
 | `POST /api/schedules/:id/validate` | Optional `{ rules }` | Independent validator result: `{ valid, totalViolations, expectedPeriods, actualPeriods, rules: [{ id, code, nameTh, enabled, passed, violations, examples }] }` |
 | `POST /api/schedules/:id/save` | `{ name }` | Marks schedule `saved: true` |
 | `DELETE /api/schedules/:id` | — | Deletes schedule |
