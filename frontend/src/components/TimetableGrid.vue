@@ -9,6 +9,7 @@ const props = defineProps({
   colors: { type: Object, default: () => ({}) },
   mode: { type: String, required: true },
   formal: Boolean,
+  periodsOnly: Boolean,
   ruleLabels: Map,
   leaderMeeting: Boolean,
   editable: Boolean,
@@ -273,7 +274,7 @@ onBeforeUnmount(() => {
       <tr>
         <th scope="col">วัน / คาบ</th>
         <th v-for="(period, index) in periods" :key="period" scope="col">
-          {{ period }}<span class="grid-time">{{ times[index] }}</span>
+          {{ periodsOnly ? `คาบ ${period}` : period }}<span v-if="!periodsOnly" class="grid-time">{{ times[index] }}</span>
         </th>
       </tr>
     </thead>
@@ -294,7 +295,7 @@ onBeforeUnmount(() => {
           @pointerenter="onEmptyCellHover(block)"
           @pointerleave="onEmptyCellHover(null)"
         >
-          <span v-if="block.time" class="grid-time">{{ block.time }}</span>
+          <span v-if="!periodsOnly && block.time" class="grid-time">{{ block.time }}</span>
           <span v-if="leaderMeeting && day === 'Tue' && block.period === 8" class="grid-time">B · เวลาประชุมครูหัวหน้า</span>
           <span v-if="block.period === 5">พัก</span>
           <div
