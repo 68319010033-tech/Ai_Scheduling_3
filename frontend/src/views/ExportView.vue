@@ -106,7 +106,7 @@ function chooseRule(id, enabled) {
       <h2 class="mt-3 font-bold">ตารางเรียน PDF</h2>
       <p class="mb-4 text-sm text-slate-500">เลือกตารางกลุ่มเรียน ครู หรือห้อง แล้วบันทึกเป็น PDF ขนาด A4</p>
       <div class="mt-auto">
-        <TimetablePrint :sections="pdfSections" :teachers="pdfNames.teacher" :slots="tables.timeslot ?? []" :subjects="tables.subject ?? []" :disabled="!canDownload || !tables.timeslot?.length" />
+        <TimetablePrint :sections="pdfSections" :names="pdfNames.subject" :teachers="pdfNames.teacher" :slots="tables.timeslot ?? []" :subjects="tables.subject ?? []" :disabled="!canDownload || !tables.timeslot?.length" />
       </div>
     </section>
   </div>
