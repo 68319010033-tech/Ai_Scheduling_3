@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import TimetableGrid from './TimetableGrid.vue'
 
-const props = defineProps({ sections: Array, slots: Array, subjects: Array, activeKey: String })
+const props = defineProps({ sections: Array, slots: Array, subjects: Array, activeKey: String, disabled: Boolean })
 const dialog = ref(null)
 const checked = ref([])
 const layout = ref('landscape')
@@ -16,7 +16,7 @@ const pages = computed(() => Math.ceil(chosen.value.length / (layout.value === '
 const subjectMap = computed(() => new Map(props.subjects.map((subject) => [subject.subject_id, subject])))
 
 function open() {
-  checked.value = [props.activeKey]
+  checked.value = props.activeKey ? [props.activeKey] : props.sections.find((section) => section.mode === 'group')?.entries.filter((entry) => entry.rows.length).map((entry) => entry.key) ?? []
   error.value = ''
   dialog.value.showModal()
 }
@@ -51,7 +51,7 @@ async function print() {
 </script>
 
 <template>
-  <button type="button" class="btn-ghost" @click="open">ส่งออก PDF</button>
+  <button type="button" class="btn-ghost" :disabled="disabled" @click="open">ส่งออก PDF</button>
   <dialog ref="dialog" aria-labelledby="pdf-title" class="m-auto max-h-[85vh] w-[min(42rem,calc(100%-2rem))] overflow-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-800 shadow-xl backdrop:bg-slate-900/40">
     <form method="dialog" class="flex items-start justify-between gap-4">
       <h2 id="pdf-title" class="text-xl font-semibold">เลือกตารางสำหรับ PDF</h2>
