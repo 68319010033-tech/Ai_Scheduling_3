@@ -3,7 +3,8 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { AlertTriangle, CheckCircle2, Download, Undo2, XCircle } from 'lucide-vue-next'
 import { useDataset } from '../stores/dataset'
 import { TYPES, TYPE_KEYS } from '../lib/schema'
-import { downloadCsv } from '../lib/csv'
+import { downloadBlob, downloadCsv } from '../lib/csv'
+import { createCleanedZip } from '../lib/exportCleaned'
 
 const store = useDataset()
 const tab = ref(TYPE_KEYS.find((k) => store.tables[k]) ?? 'teacher')
@@ -12,6 +13,22 @@ const search = ref('')
 const page = ref(0)
 const PAGE = 100
 const focusKey = ref('')
+const exporting = ref(false)
+const exportError = ref('')
+
+async function exportCleaned() {
+  if (!store.ready || exporting.value) return
+  exporting.value = true
+  exportError.value = ''
+  try {
+    const tables = JSON.parse(JSON.stringify(store.tables))
+    downloadBlob('cleaned-data.zip', await createCleanedZip(tables))
+  } catch (error) {
+    exportError.value = `ส่งออกข้อมูลไม่สำเร็จ · ${error.message}`
+  } finally {
+    exporting.value = false
+  }
+}
 
 const shownIssues = computed(() => store.issues.filter((i) => filter.value === 'all' || i.severity === filter.value))
 const countBy = (type, sev) => store.issues.filter((i) => i.type === type && i.severity === sev).length
@@ -105,7 +122,9 @@ const LOG_COLS = ['file', 'row_or_id', 'field', 'original_value', 'corrected_val
       <input v-model="search" type="search" placeholder="ค้นหาในตาราง" class="rounded-lg border border-slate-300 px-3 py-2" aria-label="ค้นหาในตาราง" />
       <button class="btn-ghost" :disabled="!store.undoStack.length" @click="store.undo()"><Undo2 class="h-4 w-4" />ย้อนกลับ</button>
       <button class="btn-ghost" :disabled="!store.log.length" @click="downloadCsv('CLEANSING_LOG.csv', LOG_COLS, store.log)"><Download class="h-4 w-4" />บันทึกการแก้ไข ({{ store.log.length }})</button>
+      <button class="btn-ghost" :disabled="!store.ready || exporting" @click="exportCleaned"><Download class="h-4 w-4" />{{ exporting ? 'กำลังบีบอัด…' : 'ดาวน์โหลด CSV ฉบับแก้ไข 7 ไฟล์ (ZIP)' }}</button>
     </div>
+    <p v-if="exportError" class="mt-2 text-sm text-red-700" role="alert">{{ exportError }}</p>
 
     <p v-if="!table" class="mt-3 text-amber-700">ยังไม่ได้นำเข้า {{ TYPES[tab].file }}</p>
     <div v-else class="mt-3 overflow-auto rounded-lg border border-slate-200">

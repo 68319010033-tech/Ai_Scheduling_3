@@ -1,8 +1,10 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import TimetableGrid from '../components/TimetableGrid.vue'
+import TimetablePrint from '../components/TimetablePrint.vue'
 import { useDataset } from '../stores/dataset'
-import { readCsvFile } from '../lib/csv'
+import { downloadBlob, readCsvFile } from '../lib/csv'
 import { COLS } from '../lib/checkSchedule'
 import { fetchSchedule, inputTables, scheduleResult } from '../lib/scheduleResult'
 
@@ -13,13 +15,16 @@ const selected = ref('')
 const error = ref('')
 const query = ref('')
 const loading = ref(false)
+const formal = ref(false)
+const grid = ref(null)
+const savingImage = ref(false)
+const imageError = ref('')
 const rows = computed(() => scheduleResult.value?.rows ?? [])
 const sourceName = computed(() => scheduleResult.value?.name ?? '')
 
-const DAYS = { Mon: 'จันทร์', Tue: 'อังคาร', Wed: 'พุธ', Thu: 'พฤหัสบดี', Fri: 'ศุกร์' }
 const tables = computed(() => scheduleResult.value?.tables ?? inputTables(store))
 const T = (t) => tables.value[t] ?? []
-const slot = computed(() => Object.fromEntries(T('timeslot').map((s) => [s.timeslot_id, s])))
+const slots = computed(() => T('timeslot'))
 const nameOf = computed(() => ({
   group: Object.fromEntries(T('student_group').map((r) => [r.group_id, r.group_name])),
   teacher: Object.fromEntries(T('teacher').map((r) => [r.teacher_id, r.teacher_name])),
@@ -27,6 +32,20 @@ const nameOf = computed(() => ({
   subject: Object.fromEntries(T('subject').map((r) => [r.subject_id, r.subject_name])),
 }))
 const KEY = { group: 'group_id', teacher: 'teacher_id', room: 'room_id' }
+const MODES = [['group', 'กลุ่มเรียน'], ['teacher', 'ครู'], ['room', 'ห้อง']]
+const sections = computed(() => MODES.map(([kind, label]) => {
+  const grouped = new Map()
+  for (const row of rows.value) {
+    const id = row[KEY[kind]]
+    if (!grouped.has(id)) grouped.set(id, [])
+    grouped.get(id).push(row)
+  }
+  const ids = [...new Set([...Object.keys(nameOf.value[kind]), ...grouped.keys()])].filter(Boolean).sort()
+  return { mode: kind, label, entries: ids.map((id) => ({
+    key: `${kind}:${id}`, mode: kind, label, title: [id, nameOf.value[kind][id]].filter(Boolean).join(' · '), rows: grouped.get(id) ?? [],
+  })) }
+}))
+const selectedRows = computed(() => rows.value.filter((row) => row[KEY[mode.value]] === selected.value))
 
 const options = computed(() => {
   const names = nameOf.value[mode.value]
@@ -49,31 +68,30 @@ const metrics = computed(() => {
   return { teachers, rooms }
 })
 
-const days = computed(() => Object.keys(DAYS).filter((d) => T('timeslot').some((s) => s.day === d)))
-const periods = computed(() => [...new Set(T('timeslot').map((s) => +s.period))].sort((a, b) => a - b))
-const head = (p) => { const s = T('timeslot').find((x) => +x.period === p); return s ? `${s.start}–${s.end}` : '' }
-
-const cells = computed(() => {
-  const m = {}
-  for (const r of rows.value) {
-    if (r[KEY[mode.value]] !== selected.value) continue
-    const s = slot.value[r.timeslot_id]
-    if (!s) continue
-    ;(m[`${s.day}|${+s.period}`] ??= []).push(r)
-  }
-  return m
-})
-
 // สีวิชาคงที่ ตามสูตรในไกด์
 const hue = computed(() => {
   const ids = [...new Set(rows.value.map((r) => r.subject_id))].sort()
   return Object.fromEntries(ids.map((id, i) => [id, Math.round((i * 137.508) % 360)]))
 })
-const style = (id) => ({
-  background: `hsl(${hue.value[id]} 76% 90%)`,
-  border: `2px solid hsl(${hue.value[id]} 52% 64%)`,
-  color: `hsl(${hue.value[id]} 55% 20%)`,
-})
+async function saveImage() {
+  const table = grid.value?.querySelector('table')
+  if (!table || savingImage.value) return
+  savingImage.value = true
+  imageError.value = ''
+  const id = selected.value.replace(/[^\p{L}\p{N}._-]/gu, '_')
+  const filename = `timetable-${mode.value}-${id}.png`
+  try {
+    const { toBlob } = await import('html-to-image')
+    await document.fonts?.ready
+    const blob = await toBlob(table, { backgroundColor: '#fff', pixelRatio: 2 })
+    if (!blob) throw new Error('สร้างรูปภาพไม่สำเร็จ')
+    downloadBlob(filename, blob)
+  } catch (cause) {
+    imageError.value = `ดาวน์โหลด PNG ไม่สำเร็จ · ${cause.message}`
+  } finally {
+    savingImage.value = false
+  }
+}
 
 async function pickFile(e) {
   const f = e.target.files[0]
@@ -124,43 +142,27 @@ watch(() => route.query.scheduleId, async (id, _, onCleanup) => {
   </section>
 
   <template v-if="rows.length && !loading">
-    <p v-if="!periods.length" class="mt-3 text-amber-700">นำเข้าไฟล์ช่วงเวลาเพื่อแสดงตารางและคำนวณตัวชี้วัด</p>
+    <p v-if="!slots.length" class="mt-3 text-amber-700">นำเข้าไฟล์ช่วงเวลาเพื่อแสดงตารางและคำนวณตัวชี้วัด</p>
     <section class="mt-4 flex flex-wrap gap-2">
-      <button v-for="m in [['group', 'กลุ่มเรียน'], ['teacher', 'ครู'], ['room', 'ห้อง']]" :key="m[0]" class="rounded-lg px-4 py-2" :aria-pressed="mode === m[0]" :class="mode === m[0] ? 'bg-primary-700 text-white' : 'bg-white hover:bg-slate-100'" @click="mode = m[0]">{{ m[1] }}</button>
+      <button v-for="[key, label] in MODES" :key="key" class="rounded-lg px-4 py-2" :aria-pressed="mode === key" :class="mode === key ? 'bg-primary-700 text-white' : 'bg-white hover:bg-slate-100'" @click="mode = key">{{ label }}</button>
       <input v-model="query" type="search" placeholder="ค้นหาจากรหัสหรือชื่อ" aria-label="ค้นหาจากรหัสหรือชื่อ" class="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2" />
       <select v-model="selected" :disabled="!options.length" class="max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2" aria-label="เลือกรายการ">
         <option v-if="!options.length" value="">ไม่พบรายการ</option>
         <option v-for="o in options" :key="o" :value="o">{{ o }} · {{ nameOf[mode][o] ?? '' }}</option>
       </select>
     </section>
-    <RouterLink to="/export" class="btn-ghost mt-3">ตรวจและส่งออกตารางนี้</RouterLink>
+    <div class="mt-3 flex flex-wrap items-center gap-2">
+      <template v-if="slots.length">
+        <button class="btn-ghost" :aria-pressed="formal" :class="{ 'ring-1 ring-slate-700': formal }" :disabled="savingImage" @click="formal = !formal">ตารางขาวดำ</button>
+        <button class="btn-ghost" :disabled="savingImage || !selected" @click="saveImage">{{ savingImage ? 'กำลังสร้างรูป…' : 'ดาวน์โหลด PNG' }}</button>
+        <TimetablePrint :sections="sections" :slots="slots" :subjects="T('subject')" :active-key="`${mode}:${selected}`" />
+      </template>
+      <RouterLink to="/export" class="btn-ghost">ตรวจและส่งออก CSV / Excel</RouterLink>
+    </div>
+    <p v-if="imageError" class="mt-2 text-sm text-red-700" role="alert">{{ imageError }}</p>
 
-    <div v-if="selected && periods.length" class="mt-4 overflow-auto rounded-2xl border border-slate-200 bg-white">
-      <table class="w-full min-w-[900px] table-fixed border-collapse font-table text-sm">
-        <thead>
-          <tr class="bg-slate-50">
-            <th class="w-20 border border-slate-200 p-2">วัน / คาบ</th>
-            <th v-for="p in periods" :key="p" class="border border-slate-200 p-2">
-              {{ p }}<span class="block text-xs font-normal text-slate-500">{{ head(p) }}</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="d in days" :key="d">
-            <th class="border border-slate-200 bg-slate-50 p-2">{{ DAYS[d] }}</th>
-            <td v-for="p in periods" :key="p" class="h-20 border border-slate-200 p-1 align-top" :class="p === 5 ? 'bg-slate-100 text-center text-slate-400' : ''">
-              <span v-if="p === 5">พัก</span>
-              <div v-for="(r, i) in cells[`${d}|${p}`] ?? []" :key="i" class="rounded p-1 text-xs leading-snug" :style="style(r.subject_id)">
-                <b>{{ r.subject_id }}</b>
-                <span class="block truncate">{{ nameOf.subject[r.subject_id] }}</span>
-                <span v-if="mode !== 'group'" class="block">{{ r.group_id }}</span>
-                <span v-if="mode !== 'teacher'" class="block">{{ r.teacher_id }}</span>
-                <span v-if="mode !== 'room'" class="block">{{ r.room_id }}</span>
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+    <div v-if="selected && slots.length" ref="grid" class="mt-4 overflow-auto rounded-2xl border border-slate-200 bg-white">
+      <TimetableGrid :rows="selectedRows" :slots="slots" :names="nameOf.subject" :colors="hue" :mode="mode" :formal="formal" />
     </div>
     <details v-if="metrics.teachers.size && teachingSlots.size" class="card mt-4" :open="mode === 'teacher'">
       <summary class="cursor-pointer font-semibold">ภาระงานครู</summary>

@@ -14,13 +14,20 @@ export async function readCsvFile(file) {
 }
 
 // ดาวน์โหลด CSV แบบ UTF-8 BOM ตามไฟล์ต้นทาง
-export function downloadCsv(filename, columns, rows) {
+export function encodeCsv(columns, rows) {
   const csv = Papa.unparse({ fields: columns, data: rows.map((r) => columns.map((c) => r[c] ?? '')) }, { newline: '\r\n' })
-  const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' })
+  return '\ufeff' + csv
+}
+
+export function downloadCsv(filename, columns, rows) {
+  downloadBlob(filename, new Blob([encodeCsv(columns, rows)], { type: 'text/csv;charset=utf-8' }))
+}
+
+export function downloadBlob(filename, blob) {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
   a.download = filename
   a.click()
-  URL.revokeObjectURL(url)
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
