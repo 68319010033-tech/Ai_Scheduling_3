@@ -46,7 +46,8 @@ const failed = computed(() => results.value.filter((r) => r.state === 'fail'))
 const canDownload = computed(() => results.value.length > 0 && !failed.value.length && choiceCount.value === 2 && serverReport.value?.valid !== false)
 const canExportExcel = computed(() => canDownload.value && ['timeslot', 'subject', 'student_group'].every((key) => tables.value[key]?.length))
 
-const pdfSections = computed(() => timetableSections(rows.value, timetableNames(tables.value)))
+const pdfNames = computed(() => timetableNames(tables.value))
+const pdfSections = computed(() => timetableSections(rows.value, pdfNames.value))
 
 async function exportExcel() {
   if (!canExportExcel.value || exporting.value) return
@@ -105,7 +106,7 @@ function chooseRule(id, enabled) {
       <h2 class="mt-3 font-bold">ตารางเรียน PDF</h2>
       <p class="mb-4 text-sm text-slate-500">เลือกตารางกลุ่มเรียน ครู หรือห้อง แล้วบันทึกเป็น PDF ขนาด A4</p>
       <div class="mt-auto">
-        <TimetablePrint :sections="pdfSections" :slots="tables.timeslot ?? []" :subjects="tables.subject ?? []" :disabled="!canDownload || !tables.timeslot?.length" />
+        <TimetablePrint :sections="pdfSections" :teachers="pdfNames.teacher" :slots="tables.timeslot ?? []" :subjects="tables.subject ?? []" :disabled="!canDownload || !tables.timeslot?.length" />
       </div>
     </section>
   </div>
