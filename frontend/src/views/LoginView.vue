@@ -18,7 +18,20 @@ const password = ref('')
 const reveal = ref(false)
 const busy = ref(false)
 const error = ref('')
-const fieldError = ref({})
+const validationMessages = {
+  name: ['กรุณากรอกชื่อผู้ใช้อย่างน้อย 2 ตัวอักษร', 'Enter a name with at least 2 characters.'],
+  email: ['กรุณากรอกอีเมล', 'Enter your email address.'],
+  password: ['กรุณากรอกรหัสผ่าน', 'Enter your password.'],
+  code: ['กรุณากรอกรหัสยืนยัน', 'Enter the verification code.'],
+  emailFormat: ['กรุณากรอกอีเมลให้ถูกต้อง เช่น name@example.com', 'Enter a valid email address, such as name@example.com.'],
+  passwordLength: ['กรุณากรอกรหัสผ่านอย่างน้อย 6 ตัวอักษร', 'Enter a password with at least 6 characters.'],
+  codeFormat: ['กรุณากรอกรหัสยืนยัน 6 ตัวตามที่ได้รับทางอีเมล', 'Enter the 6-character code from your email.'],
+  duplicate: ['อีเมลนี้ถูกใช้งานแล้ว', 'This email address is already in use.'],
+}
+const fieldIssue = ref({})
+const fieldError = computed(() => Object.fromEntries(
+  Object.entries(fieldIssue.value).map(([field, key]) => [field, tr(...validationMessages[key])])
+))
 const notice = ref('')
 const code = ref('')
 const config = ref(null)
@@ -56,7 +69,7 @@ function resetFields() {
   password.value = ''
   code.value = ''
   reveal.value = false
-  fieldError.value = {}
+  fieldIssue.value = {}
   error.value = ''
   notice.value = ''
 }
@@ -77,13 +90,13 @@ async function showRecovery(step) {
 async function run(fn) {
   if (busy.value) return
   busy.value = true
-  fieldError.value = {}
+  fieldIssue.value = {}
   error.value = ''
   try {
     await fn()
   } catch (cause) {
     if (cause.code === 'EMAIL_ALREADY_EXISTS') {
-      fieldError.value = { email: cause.message }
+      fieldIssue.value = { email: 'duplicate' }
       return
     }
     error.value = cause.message || tr('เชื่อมต่อไม่ได้ กรุณาลองอีกครั้ง', 'Unable to connect. Please try again.')
@@ -105,12 +118,16 @@ function signInGoogle(credential) {
 }
 
 function submit(event) {
-  fieldError.value = {}
+  fieldIssue.value = {}
   error.value = ''
   for (const input of event.currentTarget.querySelectorAll('input')) {
     const invalidName = input.name === 'name' && input.value.trim().length < 2
     if (invalidName || !input.validity.valid) {
-      fieldError.value = { [input.name]: invalidName ? tr('กรุณากรอกชื่อผู้ใช้อย่างน้อย 2 ตัวอักษร', 'Enter a name with at least 2 characters.') : input.validationMessage }
+      let key = input.name
+      if (input.validity.typeMismatch) key = 'emailFormat'
+      if (input.validity.patternMismatch) key = 'codeFormat'
+      if (input.name === 'password' && input.validity.tooShort) key = 'passwordLength'
+      fieldIssue.value = { [input.name]: key }
       input.focus()
       return
     }
@@ -178,7 +195,7 @@ function submit(event) {
           ? tr('กำลังตรวจสอบบริการส่งอีเมล…', 'Checking email service…')
           : tr('ขณะนี้ระบบส่งรหัสทางอีเมลยังไม่พร้อมใช้งาน กรุณาติดต่อผู้ดูแลระบบ', 'Email password recovery is currently unavailable. Please contact an administrator.') }}
       </div>
-      <form v-if="(recovery && config?.emailResetEnabled) || (!recovery && config?.passwordAuthEnabled !== false)" class="mt-6 space-y-4" novalidate @submit.prevent="submit" @input="fieldError = {}; error = ''">
+      <form v-if="(recovery && config?.emailResetEnabled) || (!recovery && config?.passwordAuthEnabled !== false)" class="mt-6 space-y-4" novalidate @submit.prevent="submit" @input="fieldIssue = {}; error = ''">
         <label v-if="registering" class="block font-semibold">
           {{ tr('ชื่อผู้ใช้', 'Full Name') }}
           <span class="relative mt-1 block">
@@ -231,7 +248,9 @@ function submit(event) {
       </div>
       <template v-else>
         <div v-if="config?.googleLoginEnabled && config.googleClientId" class="mt-5 border-t border-slate-200 pt-5">
-          <div ref="googleButton" :inert="busy" class="flex min-h-10 w-full justify-center" />
+          <div class="google-signin mx-auto w-full max-w-[400px]" :class="{ 'google-signin-dark': isDark }">
+            <div ref="googleButton" :inert="busy" class="flex min-h-10 w-full justify-center" />
+          </div>
           <p v-if="googleError" role="status" class="text-sm text-slate-700">
             {{ googleError }}
             <button type="button" class="font-semibold text-primary-700 underline" :disabled="busy" @click="mountGoogle(googleButton)">{{ tr('ลองอีกครั้ง', 'Try again') }}</button>
@@ -247,6 +266,15 @@ function submit(event) {
 </template>
 
 <style scoped>
+.google-signin-dark {
+  color-scheme: only light;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #202124;
+}
+.google-signin-dark:focus-within { outline: 2px solid #6ee7b7; outline-offset: 2px; }
+.google-signin-dark :deep(iframe) { border: 0; background: transparent; }
+
 .auth-page { background: radial-gradient(ellipse at 50% 48%, #087158 0%, #064e3b 46%, #032c22 100%); }
 .auth-orbits { width: max(100vw, 1120px); max-width: none; aspect-ratio: 1; }
 .auth-orbit-arc {
