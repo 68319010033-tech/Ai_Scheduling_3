@@ -31,12 +31,12 @@ async function logout() {
 
 const steps = computed(() => [
   { to: '/', label: tr('ภาพรวม', 'Dashboard'), icon: LayoutDashboard },
+  { to: '/guide', label: tr('คู่มือการใช้งาน', 'User guide'), icon: BookOpen },
   { to: '/upload', label: tr('นำเข้าข้อมูล', 'Upload'), icon: Upload },
   { to: '/validate', label: tr('ตรวจสอบข้อมูล', 'Validate'), icon: ShieldCheck },
   { to: '/generate', label: tr('จัดตาราง', 'Generate'), icon: Cpu },
   { to: '/timetable', label: tr('ตารางเรียน', 'Timetable'), icon: CalendarDays },
   { to: '/export', label: tr('ส่งออก', 'Export'), icon: Download },
-  { to: '/guide', label: tr('คู่มือการใช้งาน', 'User guide'), icon: BookOpen },
 ])
 </script>
 
