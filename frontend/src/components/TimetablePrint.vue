@@ -4,6 +4,13 @@ import TimetableGrid from './TimetableGrid.vue'
 
 const props = defineProps({ sections: Array, slots: Array, subjects: Array, names: Object, teachers: Object, activeKey: String, disabled: Boolean })
 const dialog = ref(null)
+const category = ref('group')
+const search = ref('')
+const visibleEntries = computed(() => {
+  const section = props.sections.find((item) => item.mode === category.value)
+  const term = search.value.trim().toLowerCase()
+  return section?.entries.filter((entry) => entry.title.toLowerCase().includes(term)) ?? []
+})
 const checked = ref([])
 const layout = ref('landscape')
 const printable = ref(false)
@@ -16,6 +23,8 @@ const pages = computed(() => Math.ceil(chosen.value.length / (layout.value === '
 const subjectMap = computed(() => new Map(props.subjects.map((subject) => [subject.subject_id, subject])))
 
 function open() {
+  category.value = props.activeKey?.split(':')[0] || 'group'
+  search.value = ''
   checked.value = props.activeKey ? [props.activeKey] : props.sections.find((section) => section.mode === 'group')?.entries.filter((entry) => entry.rows.length).map((entry) => entry.key) ?? []
   error.value = ''
   dialog.value.showModal()
@@ -52,7 +61,7 @@ async function print() {
 
 <template>
   <button type="button" class="btn-ghost" :disabled="disabled" @click="open">ส่งออก PDF</button>
-  <dialog ref="dialog" aria-labelledby="pdf-title" class="m-auto max-h-[85vh] w-[min(42rem,calc(100%-2rem))] overflow-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-800 shadow-xl backdrop:bg-slate-900/40">
+  <dialog ref="dialog" aria-labelledby="pdf-title" class="m-auto open:flex open:flex-col h-[min(40rem,92dvh)] w-[min(42rem,calc(100%-2rem))] overflow-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-800 shadow-xl backdrop:bg-slate-900/40">
     <form method="dialog" class="flex items-start justify-between gap-4">
       <h2 id="pdf-title" class="text-xl font-semibold">เลือกตารางสำหรับ PDF</h2>
       <button class="btn-ghost !px-3 !py-1">ปิด</button>
@@ -62,23 +71,30 @@ async function print() {
       <option value="landscape">แนวนอน · 1 ตารางต่อหน้า</option>
       <option value="portrait">แนวตั้ง · 2 ตารางต่อหน้า</option>
     </select>
-    <fieldset v-for="section in sections" :key="section.mode" class="mt-4 border-t border-slate-200 pt-2" :disabled="busy">
-      <legend class="pr-2 font-semibold">{{ section.label }} ({{ section.entries.length }})</legend>
-      <div class="mb-2 flex gap-3 text-sm">
-        <button type="button" class="font-semibold text-primary-700 underline" @click="toggleSection(section.entries, true)">เลือกทั้งหมด</button>
-        <button type="button" class="font-semibold text-primary-700 underline" @click="toggleSection(section.entries, false)">ล้าง</button>
+    <div class="mt-5 flex gap-1 rounded-xl bg-slate-100 p-1" role="group" aria-label="ประเภทตาราง">
+      <button v-for="section in sections" :key="section.mode" type="button" class="flex-1 rounded-lg px-2 py-2 font-semibold" :class="category === section.mode ? 'bg-primary-700 text-white' : 'text-slate-700'" :aria-pressed="category === section.mode" @click="category = section.mode; search = ''">
+        {{ section.label }} ({{ section.entries.filter(entry => checked.includes(entry.key)).length }})
+      </button>
+    </div>
+    <input v-model="search" type="search" aria-label="ค้นหาตารางในหมวดนี้" placeholder="ค้นหาจากชื่อหรือรหัส" class="mt-3 w-full rounded-lg border border-slate-300 px-3 py-2" />
+    <div class="my-2 flex flex-wrap justify-between gap-2 text-sm">
+      <button class="font-semibold text-primary-700 underline" :disabled="!visibleEntries.length" @click="toggleSection(visibleEntries, true)">เลือกทั้งหมดที่แสดง</button>
+      <button class="text-slate-700 underline" :disabled="!visibleEntries.length" @click="toggleSection(visibleEntries, false)">ล้างที่แสดง</button>
+    </div>
+    <div class="min-h-16 flex-1 overflow-y-auto rounded-xl border border-slate-200">
+      <label v-for="entry in visibleEntries" :key="entry.key" class="flex cursor-pointer items-center gap-3 border-b border-slate-100 px-3 py-2.5 text-sm hover:bg-primary-50">
+        <input v-model="checked" type="checkbox" :value="entry.key" class="size-4 shrink-0 accent-emerald-700" />
+        {{ entry.title }}
+      </label>
+      <p v-if="!visibleEntries.length" class="p-4 text-sm">ไม่พบตารางในหมวดนี้</p>
+    </div>
+    <footer class="mt-3 flex flex-wrap items-center justify-between gap-2">
+      <div aria-live="polite"><strong>เลือก {{ chosen.length }} ตาราง</strong> · ประมาณ {{ pages }} หน้า
+        <p class="text-sm text-slate-600">เลือก “บันทึกเป็น PDF” ในหน้าต่างพิมพ์</p>
       </div>
-      <div class="grid max-h-36 gap-1 overflow-y-auto px-1 sm:grid-cols-2">
-        <label v-for="entry in section.entries" :key="entry.key" class="flex items-start gap-2 rounded px-1 py-1 text-sm hover:bg-slate-50">
-          <input v-model="checked" type="checkbox" :value="entry.key" class="mt-1 accent-emerald-700" />
-          <span>{{ entry.title }}</span>
-        </label>
-      </div>
-    </fieldset>
-    <p class="mt-4 text-sm text-slate-600" aria-live="polite">{{ chosen.length }} ตาราง · ประมาณ {{ pages }} หน้า</p>
-    <p class="mt-1 text-sm text-slate-600">เลือก “บันทึกเป็น PDF” ในหน้าต่างพิมพ์</p>
-    <p v-if="error" role="alert" class="mt-2 text-sm text-red-700">{{ error }}</p>
-    <button type="button" class="btn mt-3" :disabled="!chosen.length || busy" @click="print">เปิดตัวอย่างพิมพ์</button>
+      <button type="button" class="btn" :disabled="!chosen.length || busy" @click="print">เปิดตัวอย่างพิมพ์</button>
+    </footer>
+    <p v-if="error" role="alert" class="text-sm text-red-700">{{ error }}</p>
   </dialog>
 
   <Teleport to="body">

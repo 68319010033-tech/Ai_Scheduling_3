@@ -69,7 +69,6 @@ let loadedForBlockId = ''
 const rows = computed(() => scheduleResult.value?.rows ?? [])
 const events = computed(() => scheduleResult.value?.events ?? [])
 const scheduleId = computed(() => scheduleResult.value?.id ?? '')
-const sourceName = computed(() => scheduleResult.value?.name ?? '')
 const canEdit = computed(() => Boolean(scheduleId.value && events.value.length))
 const canUndo = computed(() => Boolean(canEdit.value && scheduleResult.value?.canUndo))
 const undoDepth = computed(() => Number(scheduleResult.value?.undoDepth ?? 0))
@@ -683,13 +682,9 @@ onBeforeUnmount(() => destinationsController?.abort())
   <WorkflowHeader title="ตารางเรียน" description="สำรวจผลลัพธ์ตามกลุ่มเรียน ครู หรือห้อง พร้อมส่งออกตารางสำหรับใช้งานจริง" />
 
   <SavedSchedules />
-  <section v-if="loading || rows.length || error || scheduleStorageError" class="card flex flex-wrap items-center gap-3">
-    <span class="icon-tile"><CalendarDays class="size-5" /></span>
+  <section v-if="loading || error || scheduleStorageError" class="card flex flex-wrap items-center gap-3">
     <span v-if="loading" role="status">กำลังโหลดตาราง…</span>
-    <span v-else-if="rows.length" class="text-sm text-slate-600">
-      {{ sourceName }} · {{ rows.length }} คาบตามกลุ่มเรียน
-      <span v-if="!canEdit" class="text-slate-500">(อ่านอย่างเดียว · สร้างตารางจากหน้าจัดตารางเพื่อลากย้ายคาบ)</span>
-    </span>
+
     <p v-if="error" class="w-full rounded-lg bg-red-50 px-3 py-2 text-red-700" role="alert">{{ error }}</p>
     <p v-if="scheduleStorageError" class="w-full text-sm text-amber-700" role="status">เบราว์เซอร์เก็บผลตารางไม่ได้ กรุณาส่งออกไฟล์ก่อนรีเฟรช</p>
   </section>
