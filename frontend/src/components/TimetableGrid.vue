@@ -5,6 +5,7 @@ const props = defineProps({
   rows: { type: Array, required: true },
   slots: { type: Array, required: true },
   names: { type: Object, required: true },
+  teachers: { type: Object, required: true },
   colors: { type: Object, default: () => ({}) },
   mode: { type: String, required: true },
   formal: Boolean,
@@ -309,7 +310,7 @@ onBeforeUnmount(() => {
             <strong>{{ lesson.subject_id }}</strong>
             <span v-if="!formal" class="block">{{ names[lesson.subject_id] }}</span>
             <span v-if="mode !== 'group'" class="block">{{ lesson.group_id }}</span>
-            <span class="block">{{ lesson.teacher_id }} [{{ lesson.room_id }}]</span>
+            <span class="block">{{ teachers[lesson.teacher_id] || '—' }}</span>
           </div>
           <span v-if="isValidEmptyCell(block)" class="grid-slot-badge grid-slot-badge-ok" aria-hidden="true">ว่าง</span>
           <span v-else-if="blockedReasonFor(block)" class="grid-slot-badge grid-slot-badge-no" aria-hidden="true">×</span>
@@ -323,10 +324,11 @@ onBeforeUnmount(() => {
 .timetable-grid { width: 100%; min-width: 900px; table-layout: fixed; border-collapse: collapse; background: #fff; font-family: var(--font-table); font-size: .875rem; }
 .timetable-grid th, .timetable-grid td { border: 1px solid #cbd5e1; padding: .35rem; overflow-wrap: anywhere; position: relative; }
 .timetable-grid thead th, .timetable-grid tbody th, .grid-break { background: #f1f5f9; }
-.timetable-grid td { height: 5rem; vertical-align: top; }
+.timetable-grid td { height: 5rem; vertical-align: middle; text-align: center; padding: 0; }
 .grid-time { display: block; font-size: .75rem; font-weight: normal; }
 .grid-break { text-align: center; }
-.grid-lesson { padding: .25rem; border-radius: .35rem; line-height: 1.35; font-size: .75rem; transition: box-shadow .15s, opacity .15s; }
+.grid-lesson { box-sizing: border-box; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: .25rem; border-radius: .35rem; line-height: 1.35; font-size: .75rem; transition: box-shadow .15s, opacity .15s; }
+.timetable-grid td:has(.grid-lesson ~ .grid-lesson) .grid-lesson, .timetable-grid td:has(> .grid-time) .grid-lesson { height: auto; }
 .grid-lesson-interactive { cursor: pointer; }
 .grid-lesson-draggable { cursor: grab; user-select: none; }
 .grid-lesson-touch-drag { touch-action: none; }

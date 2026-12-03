@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import TimetableGrid from './TimetableGrid.vue'
 
-const props = defineProps({ sections: Array, slots: Array, subjects: Array, activeKey: String, disabled: Boolean })
+const props = defineProps({ sections: Array, slots: Array, subjects: Array, teachers: Object, activeKey: String, disabled: Boolean })
 const dialog = ref(null)
 const checked = ref([])
 const layout = ref('landscape')
@@ -85,7 +85,7 @@ async function print() {
     <div v-if="printable" class="timetable-print" :class="`print-${layout}`">
       <article v-for="entry in chosen" :key="entry.key">
         <h1>{{ entry.label }} · {{ entry.title }}</h1>
-        <TimetableGrid :rows="entry.rows" :slots="slots" :mode="entry.mode" :names="{}" formal />
+        <TimetableGrid :rows="entry.rows" :slots="slots" :mode="entry.mode" :names="{}" :teachers="teachers" formal />
         <ul class="print-legend">
           <li v-for="subject in legend(entry.rows)" :key="subject.subject_id"><strong>{{ subject.subject_id }}</strong> {{ subject.subject_name }}</li>
         </ul>

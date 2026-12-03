@@ -4,8 +4,7 @@ import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeftRight, CalendarDays, Merge, Move, Split, Undo2, X } from 'lucide-vue-next'
 import TimetableGrid from '../components/TimetableGrid.vue'
-import { KEY, MODES, timetableNames, timetableSections } from '../lib/timetableSections'
-import TimetablePrint from '../components/TimetablePrint.vue'
+import { KEY, MODES, timetableNames } from '../lib/timetableSections'
 import { useDataset } from '../stores/dataset'
 import { downloadBlob } from '../lib/csv'
 import SavedSchedules from '../components/SavedSchedules.vue'
@@ -60,9 +59,6 @@ const blockedMessage = ref('')
 const detailDialog = ref(null)
 const detailCloseBtn = ref(null)
 const detailTarget = ref(null) // { lesson, blockId, block }
-const detailRoomId = ref('')
-const detailCurrentRooms = ref([])
-const detailRoomsLoading = ref(false)
 const detailError = ref('')
 
 let destinationsController = null
@@ -95,7 +91,6 @@ const entityMap = computed(() => ({
 }))
 
 const nameOf = computed(() => timetableNames(tables.value))
-const sections = computed(() => timetableSections(rows.value, nameOf.value))
 const selectedRows = computed(() => rows.value.filter((row) => row[KEY[mode.value]] === selected.value))
 
 const options = computed(() => {
@@ -534,32 +529,24 @@ const splitOptions = computed(() => {
   return Array.from({ length: len - 1 }, (_, i) => ({ splitAt: i + 1, label: `${i + 1} + ${len - i - 1} คาบ` }))
 })
 
-const mergeCandidates = computed(() => {
-  if (!canEdit.value || !detailBlock.value) return []
-  return findMergeableBlocks(events.value, detailBlock.value)
+const mergePairs = computed(() => {
+  if (!canEdit.value) return []
+  const visible = new Set(selectedRows.value.map((row) => String(row.event_id)))
+  return events.value.filter((block) => visible.has(String(block.event_id))).flatMap((block) =>
+    findMergeableBlocks(events.value, block)
+      .filter((other) => Number(other.periods[0]) > Number(block.periods[0]))
+      .map((other) => ({ block, other }))
+  )
 })
 
 async function openDetailDialog(target) {
   detailTarget.value = target
   detailError.value = ''
-  detailRoomId.value = target.lesson.room_id
-  detailCurrentRooms.value = []
   await nextTick()
   detailDialog.value?.showModal()
   detailCloseBtn.value?.focus()
 
-  if (canEdit.value && target.blockId) {
-    detailRoomsLoading.value = true
-    try {
-      const data = await fetchAvailableSlots(scheduleId.value, { blockId: target.blockId })
-      const currentDest = (data.destinations ?? []).find((d) => d.isCurrent)
-      detailCurrentRooms.value = currentDest?.availableRooms ?? []
-    } catch {
-      detailCurrentRooms.value = []
-    } finally {
-      detailRoomsLoading.value = false
-    }
-  }
+
 }
 
 function closeDetailDialog() {
@@ -570,39 +557,6 @@ function closeDetailDialog() {
 
 function onDetailBackdropClick(e) {
   if (e.target === detailDialog.value) closeDetailDialog()
-}
-
-async function startMoveFromDetail() {
-  const blockId = detailBlock.value?.event_id
-  if (!blockId) return
-  closeDetailDialog()
-  editMode.value = true
-  activeBlockId.value = String(blockId)
-  preferredRoomId.value = ''
-  await loadDestinations(String(blockId))
-}
-
-async function saveDetailRoom() {
-  const info = detailInfo.value
-  if (!info?.eventId || !detailRoomId.value || detailRoomId.value === info.roomId || mutating.value) return
-  mutating.value = true
-  detailError.value = ''
-  try {
-    const updated = await editSchedule(scheduleId.value, {
-      action: 'move',
-      blockId: info.eventId,
-      timeslotIds: info.timeslotIds,
-      roomId: detailRoomId.value,
-      requireValid: true,
-      dryRun: false,
-    })
-    applyServerMutation(updated, `เปลี่ยนห้องเป็น ${detailRoomId.value} แล้ว`)
-    closeDetailDialog()
-  } catch (cause) {
-    detailError.value = cause.message || 'เปลี่ยนห้องเรียนไม่สำเร็จ'
-  } finally {
-    mutating.value = false
-  }
 }
 
 async function splitDetailBlock(splitAt) {
@@ -627,24 +581,23 @@ async function splitDetailBlock(splitAt) {
   }
 }
 
-async function mergeWithBlock(otherBlock) {
-  const blockId = detailBlock.value?.event_id
+async function mergeWithBlock(block, otherBlock) {
+  const blockId = block.event_id
   if (!blockId || !otherBlock?.event_id || mutating.value) return
   mutating.value = true
-  detailError.value = ''
+  editError.value = ''
   try {
     const updated = await editSchedule(scheduleId.value, {
       action: 'merge',
       blockIdA: blockId,
       blockIdB: otherBlock.event_id,
-      roomId: detailBlock.value.room_id,
+      roomId: block.room_id,
       requireValid: true,
       dryRun: false,
     })
     applyServerMutation(updated, 'รวมคาบเรียนเรียบร้อยแล้ว')
-    closeDetailDialog()
   } catch (cause) {
-    detailError.value = cause.message || 'รวมคาบเรียนไม่สำเร็จ'
+    editError.value = cause.message || 'รวมคาบเรียนไม่สำเร็จ'
   } finally {
     mutating.value = false
   }
@@ -748,6 +701,15 @@ onBeforeUnmount(() => destinationsController?.abort())
         >
           <Move class="h-4 w-4" />{{ editMode ? 'กำลังอยู่ในโหมดย้ายคาบ' : 'โหมดย้ายคาบ' }}
         </button>
+        <details v-if="canEdit" class="relative">
+          <summary class="btn-ghost cursor-pointer"><Merge class="size-4" />รวมกับคาบติดกัน</summary>
+          <div class="absolute left-0 z-10 mt-1 w-72 max-w-[80vw] rounded-xl border bg-white p-3 shadow-lg">
+            <p v-if="!mergePairs.length" class="text-sm">ไม่มีคาบติดกันที่รวมได้ในตารางนี้</p>
+            <button v-for="{ block, other } in mergePairs" :key="block.event_id + ':' + other.event_id" type="button" class="btn-ghost mb-1 w-full" :disabled="mutating" @click="mergeWithBlock(block, other)">
+              {{ block.subject_id }} · {{ dayLabel(block.day) }} · คาบ {{ formatPeriods(block.periods) }} + {{ formatPeriods(other.periods) }}
+            </button>
+          </div>
+        </details>
         <button
           v-if="canEdit"
           type="button"
@@ -759,9 +721,7 @@ onBeforeUnmount(() => destinationsController?.abort())
         </button>
         <button class="btn-ghost" :aria-pressed="formal" :class="{ 'ring-1 ring-slate-700': formal }" :disabled="savingImage" @click="formal = !formal">ตารางขาวดำ</button>
         <button class="btn-ghost" :disabled="savingImage || !selected" @click="saveImage">{{ savingImage ? 'กำลังสร้างรูป…' : 'ดาวน์โหลด PNG' }}</button>
-        <TimetablePrint :sections="sections" :slots="slots" :subjects="T('subject')" :active-key="`${mode}:${selected}`" />
       </template>
-      <RouterLink to="/export" class="btn-ghost">ตรวจและส่งออก CSV / Excel</RouterLink>
     </div>
 
     <div v-if="canEdit && editMode && !activeBlock" class="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-primary-900" role="status">
@@ -812,7 +772,7 @@ onBeforeUnmount(() => destinationsController?.abort())
       <TimetableGrid
         :rows="selectedRows"
         :slots="slots"
-        :names="nameOf.subject"
+        :names="nameOf.subject" :teachers="nameOf.teacher"
         :colors="hue"
         :mode="mode"
         :formal="formal"
@@ -889,13 +849,13 @@ onBeforeUnmount(() => destinationsController?.abort())
 
       <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 rounded-xl bg-slate-50 p-3.5 text-sm">
         <dt class="font-semibold text-slate-500">กลุ่มเรียน</dt>
-        <dd>{{ detailInfo.groupId }}<span v-if="detailInfo.groupName"> · {{ detailInfo.groupName }}</span><span v-if="detailInfo.studentCount"> ({{ detailInfo.studentCount }} คน)</span></dd>
+        <dd>{{ detailInfo.groupName || '—' }}<span v-if="detailInfo.studentCount != null"> ({{ detailInfo.studentCount }} คน)</span></dd>
 
         <dt class="font-semibold text-slate-500">ครูผู้สอน</dt>
-        <dd>{{ detailInfo.teacherId }}<span v-if="detailInfo.teacherName"> · {{ detailInfo.teacherName }}</span><span v-if="detailInfo.teacherRole"> ({{ detailInfo.teacherRole }})</span></dd>
+        <dd>{{ detailInfo.teacherName || '—' }}</dd>
 
         <dt class="font-semibold text-slate-500">ห้องเรียน</dt>
-        <dd>{{ detailInfo.roomId }}<span v-if="detailInfo.roomName"> · {{ detailInfo.roomName }}</span><span v-if="detailInfo.roomType"> · {{ detailInfo.roomType }} (จุ {{ detailInfo.roomCapacity }})</span></dd>
+        <dd>{{ detailInfo.roomName || '—' }}<span v-if="detailInfo.roomCapacity != null"> (จุ {{ detailInfo.roomCapacity }})</span></dd>
 
         <dt class="font-semibold text-slate-500">วันและเวลา</dt>
         <dd>
@@ -905,26 +865,8 @@ onBeforeUnmount(() => destinationsController?.abort())
         </dd>
       </dl>
 
-      <div v-if="canEdit && detailInfo.eventId" class="space-y-3 border-t border-slate-200 pt-3">
-        <div class="flex flex-wrap gap-2">
-          <button type="button" class="btn" :disabled="mutating" @click="startMoveFromDetail">
-            <Move class="h-4 w-4" />เลือกช่องย้ายคาบนี้
-          </button>
-        </div>
-
-        <div v-if="detailCurrentRooms.length > 1" class="rounded-xl border border-slate-200 p-3">
-          <label for="detail-room-select" class="block text-sm font-semibold">เปลี่ยนห้องเรียนในคาบเดิม</label>
-          <div class="mt-2 flex flex-wrap gap-2">
-            <select id="detail-room-select" v-model="detailRoomId" class="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm" :disabled="mutating || detailRoomsLoading">
-              <option v-for="rm in detailCurrentRooms" :key="rm.room_id" :value="rm.room_id">
-                {{ rm.room_id }} · {{ rm.room_name }} ({{ rm.room_type }}, จุ {{ rm.capacity }})
-              </option>
-            </select>
-            <button type="button" class="btn-ghost !py-2 text-sm" :disabled="mutating || detailRoomId === detailInfo.roomId" @click="saveDetailRoom">บันทึกห้อง</button>
-          </div>
-        </div>
-
-        <div v-if="splitOptions.length" class="rounded-xl border border-slate-200 p-3">
+      <div v-if="splitOptions.length" class="space-y-3 border-t border-slate-200 pt-3">
+        <div class="rounded-xl border border-slate-200 p-3">
           <p class="flex items-center gap-1.5 text-sm font-semibold"><Split class="h-4 w-4" />แยกคาบเรียน</p>
           <div class="mt-2 flex flex-wrap gap-2">
             <button v-for="opt in splitOptions" :key="opt.splitAt" type="button" class="btn-ghost !px-3 !py-1.5 text-sm" :disabled="mutating" @click="splitDetailBlock(opt.splitAt)">
@@ -933,14 +875,7 @@ onBeforeUnmount(() => destinationsController?.abort())
           </div>
         </div>
 
-        <div v-if="mergeCandidates.length" class="rounded-xl border border-slate-200 p-3">
-          <p class="flex items-center gap-1.5 text-sm font-semibold"><Merge class="h-4 w-4" />รวมกับคาบติดกัน</p>
-          <div class="mt-2 flex flex-wrap gap-2">
-            <button v-for="cand in mergeCandidates" :key="cand.event_id" type="button" class="btn-ghost !px-3 !py-1.5 text-sm" :disabled="mutating" @click="mergeWithBlock(cand)">
-              รวมกับคาบ {{ formatPeriods(cand.periods) }} ({{ cand.room_id }})
-            </button>
-          </div>
-        </div>
+
       </div>
 
       <p v-if="detailError" class="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">{{ detailError }}</p>
