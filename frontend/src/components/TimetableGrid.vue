@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, onBeforeUnmount } from 'vue'
 
 const props = defineProps({
   rows: { type: Array, required: true },
@@ -8,7 +8,27 @@ const props = defineProps({
   colors: { type: Object, default: () => ({}) },
   mode: { type: String, required: true },
   formal: Boolean,
+  editable: Boolean,
+  editMode: Boolean,
+  activeBlockId: { type: String, default: '' },
+  draggingBlockId: { type: String, default: '' },
+  activeBlockLength: { type: Number, default: 0 },
+  validCells: { type: Object, default: () => new Set() },
+  hoverCells: { type: Object, default: () => new Set() },
+  hoverSwapBlockId: { type: String, default: '' },
+  blockedReasons: { type: Object, default: () => ({}) },
+  loadingDestinations: Boolean,
 })
+
+const emit = defineEmits([
+  'lesson-click',
+  'cell-click',
+  'cell-hover',
+  'drag-start',
+  'drag-move',
+  'drag-end',
+  'drag-cancel',
+])
 
 const DAYS = { Mon: 'จันทร์', Tue: 'อังคาร', Wed: 'พุธ', Thu: 'พฤหัสบดี', Fri: 'ศุกร์' }
 const periods = computed(() => [...new Set(props.slots.map((s) => Number(s.period)))].sort((a, b) => a - b))
@@ -34,19 +54,36 @@ const timetable = computed(() => {
       const period = periods.value[index]
       const lessons = cells.get(`${day}|${period}`) ?? []
       let end = index
-      if (props.formal && period !== 5 && lessons.length === 1) {
+      if (period !== 5 && lessons.length === 1) {
         const lesson = lessons[0]
-        while (periods.value[end + 1] === periods.value[end] + 1 && periods.value[end + 1] !== 5) {
-          const next = cells.get(`${day}|${periods.value[end + 1]}`)
-          if (next?.length !== 1 || !['subject_id', 'teacher_id', 'room_id', 'group_id'].every((key) => next[0][key] === lesson[key])) break
-          end++
+        const hasEventId = Boolean(lesson.event_id)
+        const shouldMerge = props.editable ? hasEventId : props.formal
+        if (shouldMerge) {
+          while (periods.value[end + 1] === periods.value[end] + 1 && periods.value[end + 1] !== 5) {
+            const next = cells.get(`${day}|${periods.value[end + 1]}`)
+            if (next?.length !== 1) break
+            const same = props.editable && hasEventId
+              ? next[0].event_id === lesson.event_id
+              : ['subject_id', 'teacher_id', 'room_id', 'group_id'].every((key) => next[0][key] === lesson[key])
+            if (!same) break
+            end++
+          }
         }
       }
       const startSlot = daySlots.get(period)
       const endSlot = daySlots.get(periods.value[end])
       const time = times.value.slice(index, end + 1).includes('ตามวัน') && startSlot && endSlot
         ? `${startSlot.start}–${endSlot.end}` : ''
-      blocks.push({ period, lessons, span: end - index + 1, time })
+      const eventId = lessons.length === 1 && lessons[0].event_id ? String(lessons[0].event_id) : ''
+      blocks.push({
+        day,
+        period,
+        endPeriod: periods.value[end],
+        lessons,
+        span: end - index + 1,
+        time,
+        eventId,
+      })
       index = end
     }
     return { day, label, blocks }
@@ -58,10 +95,176 @@ function cellStyle(id) {
   const hue = props.colors[id]
   return { background: `hsl(${hue} 76% 90%)`, border: `2px solid hsl(${hue} 52% 64%)`, color: `hsl(${hue} 55% 20%)` }
 }
+
+const showMarkers = computed(() => Boolean(props.editable && props.activeBlockId && !props.loadingDestinations))
+
+function cellKey(day, period) {
+  return `${day}|${period}`
+}
+
+function isValidEmptyCell(block) {
+  return showMarkers.value && block.period !== 5 && block.lessons.length === 0 && props.validCells.has(cellKey(block.day, block.period))
+}
+
+function isHoverTargetCell(block) {
+  return Boolean(props.activeBlockId && props.hoverCells.has(cellKey(block.day, block.period)))
+}
+
+function blockedReasonFor(block) {
+  if (!showMarkers.value || block.period === 5 || block.lessons.length > 0) return ''
+  if (props.validCells.has(cellKey(block.day, block.period))) return ''
+  return props.blockedReasons[cellKey(block.day, block.period)] || ''
+}
+
+function cellClasses(block) {
+  const valid = isValidEmptyCell(block)
+  const hovered = isHoverTargetCell(block)
+  const blocked = Boolean(blockedReasonFor(block))
+  return {
+    'grid-break': block.period === 5,
+    'grid-slot-valid': valid,
+    'grid-slot-hover': hovered,
+    'grid-slot-blocked': blocked,
+  }
+}
+
+function lessonClasses(lesson, block) {
+  const id = lesson.event_id ? String(lesson.event_id) : block.eventId
+  return {
+    'grid-lesson-interactive': Boolean(id || !props.editable),
+    'grid-lesson-draggable': Boolean(props.editable && id),
+    'grid-lesson-touch-drag': Boolean(props.editable && props.editMode && id),
+    'grid-lesson-active': Boolean(id && props.activeBlockId === id),
+    'grid-lesson-dragging': Boolean(id && props.draggingBlockId === id),
+    'grid-lesson-swap-target': Boolean(id && props.hoverSwapBlockId === id && id !== props.draggingBlockId),
+  }
+}
+
+// การจัดการ Pointer Events (แยกคลิกธรรมดาออกจากการลาก >= 6px)
+let pointerState = null
+let suppressClick = false
+let suppressTimer = null
+
+function clearSuppressSoon() {
+  clearTimeout(suppressTimer)
+  suppressTimer = setTimeout(() => { suppressClick = false }, 60)
+}
+
+function hitTestCell(clientX, clientY) {
+  const elements = document.elementsFromPoint(clientX, clientY)
+  for (const el of elements) {
+    const td = el.closest?.('td[data-cell-day]')
+    if (td) {
+      return {
+        day: td.dataset.cellDay || '',
+        period: Number(td.dataset.cellPeriod || 0),
+        targetBlockId: td.dataset.blockId || '',
+      }
+    }
+  }
+  return { day: '', period: 0, targetBlockId: '' }
+}
+
+function cleanupWindowListeners() {
+  window.removeEventListener('pointermove', onWindowPointerMove)
+  window.removeEventListener('pointerup', onWindowPointerUp)
+  window.removeEventListener('pointercancel', onWindowPointerCancel)
+}
+
+function onLessonPointerDown(e, lesson, block) {
+  const blockId = lesson.event_id ? String(lesson.event_id) : block.eventId
+  if (!props.editable || !blockId) return
+  if (e.pointerType === 'mouse' && e.button !== 0) return
+  // บนจอสัมผัส ถ้ายังไม่ได้เปิดโหมดย้ายคาบ ให้เลื่อนตารางและแตะดูรายละเอียดตามปกติ
+  if (e.pointerType !== 'mouse' && !props.editMode) return
+
+  if (e.pointerType === 'mouse') e.preventDefault()
+
+  pointerState = {
+    pointerId: e.pointerId,
+    startX: e.clientX,
+    startY: e.clientY,
+    blockId,
+    lesson,
+    block,
+    started: false,
+  }
+  window.addEventListener('pointermove', onWindowPointerMove)
+  window.addEventListener('pointerup', onWindowPointerUp)
+  window.addEventListener('pointercancel', onWindowPointerCancel)
+}
+
+function onWindowPointerMove(e) {
+  if (!pointerState || e.pointerId !== pointerState.pointerId) return
+  const dist = Math.hypot(e.clientX - pointerState.startX, e.clientY - pointerState.startY)
+  if (!pointerState.started && dist >= 6) {
+    pointerState.started = true
+    emit('drag-start', {
+      blockId: pointerState.blockId,
+      lesson: pointerState.lesson,
+      x: e.clientX,
+      y: e.clientY,
+    })
+  }
+  if (pointerState.started) {
+    const hit = hitTestCell(e.clientX, e.clientY)
+    emit('drag-move', { x: e.clientX, y: e.clientY, ...hit })
+  }
+}
+
+function onWindowPointerUp(e) {
+  if (!pointerState || e.pointerId !== pointerState.pointerId) return
+  const current = pointerState
+  pointerState = null
+  cleanupWindowListeners()
+  suppressClick = true
+  clearSuppressSoon()
+
+  if (current.started) {
+    const hit = hitTestCell(e.clientX, e.clientY)
+    emit('drag-end', { blockId: current.blockId, ...hit })
+  } else {
+    emit('lesson-click', { lesson: current.lesson, blockId: current.blockId, block: current.block })
+  }
+}
+
+function onWindowPointerCancel(e) {
+  if (!pointerState || e.pointerId !== pointerState.pointerId) return
+  const wasStarted = pointerState.started
+  pointerState = null
+  cleanupWindowListeners()
+  if (wasStarted) emit('drag-cancel')
+}
+
+function onLessonClick(lesson, block) {
+  if (suppressClick) return
+  const blockId = lesson.event_id ? String(lesson.event_id) : block.eventId
+  emit('lesson-click', { lesson, blockId, block })
+}
+
+function onEmptyCellClick(block) {
+  if (suppressClick) return
+  if (!props.editable || block.period === 5 || block.lessons.length > 0) return
+  emit('cell-click', { day: block.day, period: block.period })
+}
+
+function onEmptyCellHover(block) {
+  if (!props.editable || props.draggingBlockId || !props.activeBlockId) return
+  if (block && block.period !== 5 && block.lessons.length === 0) {
+    emit('cell-hover', { day: block.day, period: block.period })
+  } else {
+    emit('cell-hover', { day: '', period: 0 })
+  }
+}
+
+onBeforeUnmount(() => {
+  cleanupWindowListeners()
+  clearTimeout(suppressTimer)
+})
 </script>
 
 <template>
-  <table class="timetable-grid" :class="{ 'timetable-formal': formal }" aria-label="ตารางรายสัปดาห์">
+  <table class="timetable-grid" :class="{ 'timetable-formal': formal, 'timetable-dragging': Boolean(draggingBlockId) }" aria-label="ตารางรายสัปดาห์">
     <thead>
       <tr>
         <th scope="col">วัน / คาบ</th>
@@ -73,15 +276,43 @@ function cellStyle(id) {
     <tbody>
       <tr v-for="{ day, label, blocks } in timetable" :key="day">
         <th scope="row">{{ label }}</th>
-        <td v-for="block in blocks" :key="block.period" :colspan="block.span" :class="{ 'grid-break': block.period === 5 }">
+        <td
+          v-for="block in blocks"
+          :key="block.period"
+          :colspan="block.span"
+          :data-cell-day="block.day"
+          :data-cell-period="block.period"
+          :data-cell-end-period="block.endPeriod"
+          :data-block-id="block.eventId"
+          :class="cellClasses(block)"
+          :title="blockedReasonFor(block) || (isValidEmptyCell(block) ? 'วางหรือคลิกเพื่อย้ายคาบมาช่องนี้' : undefined)"
+          @click="onEmptyCellClick(block)"
+          @pointerenter="onEmptyCellHover(block)"
+          @pointerleave="onEmptyCellHover(null)"
+        >
           <span v-if="block.time" class="grid-time">{{ block.time }}</span>
           <span v-if="block.period === 5">พัก</span>
-          <div v-for="(lesson, index) in block.lessons" :key="index" class="grid-lesson" :style="cellStyle(lesson.subject_id)">
+          <div
+            v-for="(lesson, index) in block.lessons"
+            :key="lesson.event_id || index"
+            class="grid-lesson"
+            :class="lessonClasses(lesson, block)"
+            :style="cellStyle(lesson.subject_id)"
+            role="button"
+            tabindex="0"
+            :aria-label="`${lesson.subject_id} ${names[lesson.subject_id] ?? ''} คาบ ${block.period}${block.span > 1 ? ` ถึง ${block.endPeriod}` : ''}`"
+            @pointerdown="onLessonPointerDown($event, lesson, block)"
+            @click.stop="onLessonClick(lesson, block)"
+            @keydown.enter.prevent="onLessonClick(lesson, block)"
+            @keydown.space.prevent="onLessonClick(lesson, block)"
+          >
             <strong>{{ lesson.subject_id }}</strong>
             <span v-if="!formal" class="block">{{ names[lesson.subject_id] }}</span>
             <span v-if="mode !== 'group'" class="block">{{ lesson.group_id }}</span>
             <span class="block">{{ lesson.teacher_id }} [{{ lesson.room_id }}]</span>
           </div>
+          <span v-if="isValidEmptyCell(block)" class="grid-slot-badge grid-slot-badge-ok" aria-hidden="true">ว่าง</span>
+          <span v-else-if="blockedReasonFor(block)" class="grid-slot-badge grid-slot-badge-no" aria-hidden="true">×</span>
         </td>
       </tr>
     </tbody>
@@ -90,12 +321,25 @@ function cellStyle(id) {
 
 <style>
 .timetable-grid { width: 100%; min-width: 900px; table-layout: fixed; border-collapse: collapse; background: #fff; font-family: var(--font-table); font-size: .875rem; }
-.timetable-grid th, .timetable-grid td { border: 1px solid #cbd5e1; padding: .35rem; overflow-wrap: anywhere; }
+.timetable-grid th, .timetable-grid td { border: 1px solid #cbd5e1; padding: .35rem; overflow-wrap: anywhere; position: relative; }
 .timetable-grid thead th, .timetable-grid tbody th, .grid-break { background: #f1f5f9; }
 .timetable-grid td { height: 5rem; vertical-align: top; }
 .grid-time { display: block; font-size: .75rem; font-weight: normal; }
 .grid-break { text-align: center; }
-.grid-lesson { padding: .2rem; border-radius: .25rem; line-height: 1.35; font-size: .75rem; }
+.grid-lesson { padding: .25rem; border-radius: .35rem; line-height: 1.35; font-size: .75rem; transition: box-shadow .15s, opacity .15s; }
+.grid-lesson-interactive { cursor: pointer; }
+.grid-lesson-draggable { cursor: grab; user-select: none; }
+.grid-lesson-touch-drag { touch-action: none; }
+.timetable-dragging, .timetable-dragging .grid-lesson-draggable { cursor: grabbing; user-select: none; }
+.grid-lesson-active { outline: 2px solid #047857; outline-offset: 2px; }
+.grid-lesson-dragging { opacity: .45; outline: 2px dashed #047857; outline-offset: 1px; }
+.grid-lesson-swap-target { outline: 2px solid #0284c7; outline-offset: 2px; box-shadow: 0 0 0 3px rgb(14 165 233 / .2); }
+.grid-slot-valid { background: #ecfdf5 !important; cursor: pointer; box-shadow: inset 0 0 0 2px #10b981; }
+.grid-slot-valid:hover, .grid-slot-hover { background: #d1fae5 !important; box-shadow: inset 0 0 0 2.5px #047857; }
+.grid-slot-blocked { background: #fef2f2 !important; cursor: not-allowed; }
+.grid-slot-badge { display: inline-flex; align-items: center; justify-content: center; font-size: .7rem; font-weight: 700; border-radius: 999px; padding: .05rem .4rem; margin-top: .25rem; }
+.grid-slot-badge-ok { background: #d1fae5; color: #065f46; }
+.grid-slot-badge-no { background: #fee2e2; color: #b91c1c; }
 .timetable-formal { color: #111; }
 .timetable-formal th, .timetable-formal td { border-color: #555; }
 .timetable-formal thead th, .timetable-formal tbody th, .timetable-formal .grid-break { background: #fff; }

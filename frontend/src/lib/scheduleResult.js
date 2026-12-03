@@ -39,15 +39,27 @@ export const readJson = (path, options) => useAuth().request(path, options)
 
 const RULE_IDS = { A: 'room.type_match', B: 'teacher.leader_meeting', C: 'class.homeroom', D: 'time.activity_lock', E: 'block.consecutive_practice' }
 
-export async function fetchSchedule(id, options) {
-  const data = await readJson(`/api/schedules/${encodeURIComponent(id)}`, options)
-  const rows = data.rows ?? data
+function normalizeRows(rows) {
   if (!Array.isArray(rows) || !rows.length || rows.some((row) =>
     !row || COLS.some((key) => !['string', 'number'].includes(typeof row[key]) || String(row[key]).trim() === '')
   )) throw new Error('API ส่งผลตารางไม่ครบ 5 ฟิลด์ หรือไม่มีคาบเรียน')
+  return rows.map((row) => {
+    const clean = Object.fromEntries(COLS.map((key) => [key, String(row[key]).trim()]))
+    if (row.event_id != null && String(row.event_id).trim() !== '') clean.event_id = String(row.event_id).trim()
+    return clean
+  })
+}
+
+export async function fetchSchedule(id, options) {
+  const data = await readJson(`/api/schedules/${encodeURIComponent(id)}`, options)
+  const rows = normalizeRows(data.rows ?? data)
   return {
-    rows: rows.map((row) => Object.fromEntries(COLS.map((key) => [key, String(row[key]).trim()]))),
+    rows,
+    events: Array.isArray(data.events) ? data.events : [],
     name: data.name,
+    canUndo: Boolean(data.canUndo),
+    undoDepth: Number.isFinite(Number(data.undoDepth)) ? Number(data.undoDepth) : 0,
+    notices: Array.isArray(data.notices) ? data.notices : [],
     rules: Object.fromEntries(Object.entries(RULE_IDS).map(([code, ruleId]) => [
       code, Array.isArray(data.enabledCodes) ? data.enabledCodes.includes(code) : Boolean(data.rules?.[ruleId] || data.rules?.[code]),
     ])),
@@ -56,5 +68,46 @@ export async function fetchSchedule(id, options) {
       teacher: data.lookups.teachers, room: data.lookups.rooms, student_group: data.lookups.groups,
       subject: data.lookups.subjects, timeslot: data.lookups.timeslots,
     },
+  }
+}
+
+export function fetchAvailableSlots(scheduleId, payload, options = {}) {
+  return readJson(`/api/schedules/${encodeURIComponent(scheduleId)}/available-slots`, {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options.headers },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function editSchedule(scheduleId, payload, options = {}) {
+  const data = await readJson(`/api/schedules/${encodeURIComponent(scheduleId)}/edit`, {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options.headers },
+    body: JSON.stringify(payload),
+  })
+  return {
+    ...data,
+    rows: normalizeRows(data.rows),
+    events: Array.isArray(data.events) ? data.events : [],
+    canUndo: Boolean(data.canUndo),
+    undoDepth: Number.isFinite(Number(data.undoDepth)) ? Number(data.undoDepth) : 0,
+    notices: Array.isArray(data.notices) ? data.notices : [],
+  }
+}
+
+export async function undoScheduleEdit(scheduleId, options = {}) {
+  const data = await readJson(`/api/schedules/${encodeURIComponent(scheduleId)}/undo`, {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options.headers },
+  })
+  return {
+    ...data,
+    rows: normalizeRows(data.rows),
+    events: Array.isArray(data.events) ? data.events : [],
+    canUndo: Boolean(data.canUndo),
+    undoDepth: Number.isFinite(Number(data.undoDepth)) ? Number(data.undoDepth) : 0,
   }
 }
