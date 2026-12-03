@@ -29,7 +29,7 @@ const steps = computed(() => [
   {
     path: '/export',
     title: tr('ตรวจผลและส่งออก', 'Review and export'),
-    body: tr('เมื่อผลตรวจขึ้นว่า “พร้อมส่งออก” เลือก output.csv สำหรับส่งผลจัดตาราง หรือเลือก Excel และ Word เพื่อแก้ไขเอกสารต่อ สำหรับ PDF ให้เลือกกลุ่มเรียน ครู หรือห้อง เปิดตัวอย่างพิมพ์ แล้วเลือก “บันทึกเป็น PDF”', 'When validation shows the timetable is ready, choose output.csv for submission, or Excel or Word for an editable document. For PDF, select groups, teachers or rooms, open print preview and choose Save as PDF.'),
+    body: tr('เมื่อผลตรวจขึ้นว่า “พร้อมส่งออก” เลือก output.csv สำหรับส่งผลจัดตาราง หรือเลือก Excel และ Word เพื่อแก้ไขเอกสารต่อ สำหรับ PDF ให้เลือกกลุ่มเรียน ครู หรือห้อง แล้วกด “ดาวน์โหลด PDF” เพื่อบันทึกไฟล์ลงเครื่องโดยตรง', 'When validation shows the timetable is ready, choose output.csv for submission, or Excel or Word for an editable document. For PDF, select groups, teachers or rooms and click Download PDF to save the file directly.'),
   },
 ])
 </script>

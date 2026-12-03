@@ -164,8 +164,8 @@ async function exportExcel() {
     </section>
     <section class="card flex flex-col items-start">
       <span class="icon-tile"><FileText class="size-5" /></span>
-      <h2 class="mt-3 font-bold">{{ tr('ตารางเรียน PDF', 'PDF Print Sheets') }}</h2>
-      <p class="mb-4 text-sm text-slate-500">{{ tr('เลือกตารางกลุ่มเรียน ครู หรือห้อง แล้วบันทึกเป็น PDF ขนาด A4', 'Select class group, teacher, or room timetables to save as A4 PDF') }}</p>
+      <h2 class="mt-3 font-bold">{{ tr('ตารางเรียน PDF', 'PDF Document') }}</h2>
+      <p class="mb-4 text-sm text-slate-500">{{ tr('เลือกตารางกลุ่มเรียน ครู หรือห้อง แล้วดาวน์โหลดเป็นไฟล์ PDF ขนาด A4 โดยตรง', 'Select class group, teacher, or room timetables and download an A4 PDF directly') }}</p>
       <div class="mt-auto">
         <TimetablePrint :sections="pdfSections" :slots="tables.timeslot ?? []" :subjects="tables.subject ?? []" :names="pdfNames.subject" :teachers="pdfNames.teacher" :disabled="!canDownload || !tables.timeslot?.length" />
       </div>
