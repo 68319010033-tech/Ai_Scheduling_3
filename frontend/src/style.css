@@ -18,3 +18,26 @@ h1, h2, h3 { color: #064e3b; line-height: 1.35; }
 .card { @apply rounded-2xl border border-slate-200 bg-white p-5 shadow-sm; }
 .btn { @apply inline-flex items-center justify-center gap-2 rounded-lg bg-primary-700 px-4 py-2.5 font-semibold text-white hover:bg-primary-600 disabled:cursor-not-allowed disabled:opacity-40; }
 .btn-ghost { @apply inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40; }
+
+/* Shared workspace design; printable tables retain their own styles. */
+.workspace { max-width: 1600px; margin-inline: auto; min-width: 0; }
+.workflow-header { @apply mb-6 rounded-2xl border border-slate-200 bg-white p-5 sm:p-7; }
+.workflow-steps { @apply grid grid-cols-5 gap-2; }
+.workflow-steps a { @apply flex min-w-0 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2 py-2.5 text-xs font-semibold text-slate-600 transition-colors hover:border-emerald-300 hover:bg-emerald-50; }
+.workflow-steps a.current { @apply border-emerald-200 bg-emerald-50 text-primary-900; }
+.step-number { @apply grid size-7 shrink-0 place-items-center rounded-full bg-white text-xs font-bold text-slate-600 ring-1 ring-slate-200; }
+.current .step-number { @apply bg-primary-700 text-white ring-primary-700; }
+.workspace .card { @apply rounded-2xl border-slate-200 shadow-[0_2px_8px_rgba(15,23,42,0.04)]; }
+.workspace .btn, .workspace .btn-ghost { @apply min-h-11 rounded-xl text-sm transition-colors; }
+.workspace input:not([type="checkbox"]):not([type="file"]), .workspace select { @apply focus:border-primary-600; }
+.workspace .section-label { @apply text-xs font-bold tracking-wider text-primary-700; }
+.workspace .metric { @apply rounded-2xl border border-slate-200 bg-white p-4 sm:p-5; }
+.workspace .metric-value { @apply mt-2 text-3xl font-bold tabular-nums tracking-tight; }
+.workspace .action-bar { @apply mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5; }
+.workspace .empty-state { @apply mt-4 rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center sm:p-12; }
+.workspace .icon-tile { @apply inline-flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary-50 text-primary-700; }
+.workspace .status-chip { @apply inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold; }
+@media (max-width: 639px) {
+  .workflow-steps a { flex-direction: column; gap: 4px; padding-inline: 2px; text-align: center; }
+  .step-label { font-size: 10px; overflow-wrap: anywhere; }
+}

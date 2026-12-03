@@ -1,5 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
+import { CalendarDays, UploadCloud } from 'lucide-vue-next'
+import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { useRoute, useRouter } from 'vue-router'
 import TimetableGrid from '../components/TimetableGrid.vue'
 import TimetablePrint from '../components/TimetablePrint.vue'
@@ -133,12 +135,13 @@ watch(() => route.query.scheduleId, async (id, _, onCleanup) => {
 </script>
 
 <template>
-  <h1 class="text-2xl font-bold">ตารางเรียน</h1>
-  <p class="text-slate-600">เลือกดูตามกลุ่มเรียน ครู หรือห้อง</p>
+  <div class="workspace">
+  <WorkflowHeader :step="4" title="ตารางเรียน" description="สำรวจผลลัพธ์ตามกลุ่มเรียน ครู หรือห้อง พร้อมส่งออกตารางสำหรับใช้งานจริง" />
 
-  <section class="card mt-4 flex flex-wrap items-center gap-3">
+  <section class="card flex flex-wrap items-center gap-3">
+    <span class="icon-tile"><CalendarDays class="size-5" /></span>
     <label class="btn-ghost cursor-pointer">
-      โหลด output.csv จากเครื่อง
+      <UploadCloud class="size-4" /> โหลด output.csv จากเครื่อง
       <input type="file" accept=".csv" class="sr-only" :disabled="loading" @change="pickFile" />
     </label>
     <span v-if="loading" role="status">กำลังโหลดตาราง…</span>
@@ -147,17 +150,25 @@ watch(() => route.query.scheduleId, async (id, _, onCleanup) => {
     <p v-if="error" class="w-full rounded-lg bg-red-50 px-3 py-2 text-red-700" role="alert">{{ error }}</p>
     <p v-if="scheduleStorageError" class="w-full text-sm text-amber-700" role="status">เบราว์เซอร์เก็บผลตารางไม่ได้ กรุณาส่งออกไฟล์ก่อนรีเฟรช</p>
   </section>
+  <section v-if="!rows.length && !loading" class="empty-state">
+    <span class="icon-tile !size-16"><CalendarDays class="size-8" /></span>
+    <h2 class="mt-4 text-xl font-bold">ยังไม่มีผลตารางเรียน</h2>
+    <p class="mx-auto mt-2 max-w-md text-sm text-slate-500">เริ่มจัดตารางจากชุดข้อมูลที่ผ่านการตรวจสอบ หรือโหลดไฟล์ output.csv ที่มีอยู่แล้ว</p>
+    <RouterLink to="/generate" class="btn mt-5">ไปจัดตาราง</RouterLink>
+  </section>
 
   <template v-if="rows.length && !loading">
     <p v-if="!slots.length" class="mt-3 text-amber-700">นำเข้าไฟล์ช่วงเวลาเพื่อแสดงตารางและคำนวณตัวชี้วัด</p>
-    <section class="mt-4 flex flex-wrap gap-2">
+    <section class="card mt-4">
+    <h2 class="mb-3 text-lg font-bold">เลือกมุมมองตาราง</h2>
+    <div class="flex flex-wrap gap-2">
       <button v-for="[key, label] in MODES" :key="key" class="rounded-lg px-4 py-2" :aria-pressed="mode === key" :class="mode === key ? 'bg-primary-700 text-white' : 'bg-white hover:bg-slate-100'" @click="mode = key">{{ label }}</button>
       <input v-model="query" type="search" placeholder="ค้นหาจากรหัสหรือชื่อ" aria-label="ค้นหาจากรหัสหรือชื่อ" class="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2" />
       <select v-model="selected" :disabled="!options.length" class="max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2" aria-label="เลือกรายการ">
         <option v-if="!options.length" value="">ไม่พบรายการ</option>
         <option v-for="o in options" :key="o" :value="o">{{ o }} · {{ nameOf[mode][o] ?? '' }}</option>
       </select>
-    </section>
+    </div>
     <div class="mt-3 flex flex-wrap items-center gap-2">
       <template v-if="slots.length">
         <button class="btn-ghost" :aria-pressed="formal" :class="{ 'ring-1 ring-slate-700': formal }" :disabled="savingImage" @click="formal = !formal">ตารางขาวดำ</button>
@@ -166,6 +177,7 @@ watch(() => route.query.scheduleId, async (id, _, onCleanup) => {
       </template>
       <RouterLink to="/export" class="btn-ghost">ตรวจและส่งออก CSV / Excel</RouterLink>
     </div>
+    </section>
     <p v-if="imageError" class="mt-2 text-sm text-red-700" role="alert">{{ imageError }}</p>
 
     <div v-if="selected && slots.length" ref="grid" class="mt-4 overflow-auto rounded-2xl border border-slate-200 bg-white">
@@ -189,4 +201,5 @@ watch(() => route.query.scheduleId, async (id, _, onCleanup) => {
       </ul>
     </details>
   </template>
+  </div>
 </template>
