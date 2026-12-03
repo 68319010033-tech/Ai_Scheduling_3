@@ -55,7 +55,7 @@ export function getConfig() {
     brevoSenderName,
     pythonBin,
     solverTimeLimitSec: Number(process.env.SOLVER_TIME_LIMIT_SEC || (isProd ? 180 : 60)),
-    solverWorkers: Number(process.env.SOLVER_WORKERS || (isProd ? 1 : 4)),
+    solverWorkers: Math.max(4, Number(process.env.SOLVER_WORKERS || 4)),
     maxConcurrentSolves: Math.max(1, Number(process.env.MAX_CONCURRENT_SOLVES || 1)),
   }
 }

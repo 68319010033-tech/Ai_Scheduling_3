@@ -48,6 +48,7 @@ def make_diag(code, problem, where, how_to_fix):
         'problem': problem,
         'where': where,
         'howToFix': how_to_fix,
+        'fix': how_to_fix,
     }
 
 
@@ -958,7 +959,9 @@ def solve_schedule(payload):
 
     seed = parse_int(options.get('seed', 1), 1)
     time_limit = float(options.get('timeLimitSec', 60))
-    num_workers = max(1, parse_int(options.get('workers', 4), 4))
+    # Enforce >= 4 CP-SAT search workers so OR-Tools enables its fj_restart / no_lp portfolio
+    # even on single-vCPU cloud hosts (avoids >60s single-worker stalls on A+B).
+    num_workers = max(4, parse_int(options.get('workers', 4), 4))
     polish_sec = float(options.get('polishSec', 0.35))
 
     teachers_raw = tables.get('teacher', {}).get('rows', [])

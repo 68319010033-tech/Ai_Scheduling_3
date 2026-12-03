@@ -23,6 +23,6 @@ COPY backend/src ./src
 COPY backend/worker ./worker
 COPY --from=frontend-build /workspace/frontend/dist ./public
 
-ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 PYTHON_BIN=/app/.venv/bin/python FRONTEND_DIST=/app/public
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 PYTHON_BIN=/app/.venv/bin/python FRONTEND_DIST=/app/public SOLVER_WORKERS=4 MAX_CONCURRENT_SOLVES=1
 EXPOSE 3000
 CMD ["npm", "start"]

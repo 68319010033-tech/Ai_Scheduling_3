@@ -21,7 +21,7 @@ services:
       - key: SOLVER_TIME_LIMIT_SEC
         value: "180"
       - key: SOLVER_WORKERS
-        value: "1"
+        value: "4"
       - key: MAX_CONCURRENT_SOLVES
         value: "1"
       - key: JWT_SECRET

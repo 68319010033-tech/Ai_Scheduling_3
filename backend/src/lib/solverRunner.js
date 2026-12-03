@@ -25,14 +25,28 @@ export function runPythonWorker({ config, scriptName = 'solve.py', payload, time
     const stderrChunks = []
     let settled = false
 
-    const timer = setTimeout(() => {
-      if (settled) return
-      settled = true
+    const forceKill = () => {
+      if (!child || child.killed) return
       try {
         child.kill('SIGTERM')
       } catch {
         // ignore
       }
+      setTimeout(() => {
+        if (child && child.exitCode === null && !child.killed) {
+          try {
+            child.kill('SIGKILL')
+          } catch {
+            // ignore
+          }
+        }
+      }, 500).unref()
+    }
+
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      forceKill()
       reject(new Error(`Solver worker timed out after ${timeoutMs}ms`))
     }, timeoutMs)
 
@@ -90,6 +104,15 @@ export function runPythonWorker({ config, scriptName = 'solve.py', payload, time
         } catch {
           // ignore
         }
+        setTimeout(() => {
+          if (child && child.exitCode === null) {
+            try {
+              child.kill('SIGKILL')
+            } catch {
+              // ignore
+            }
+          }
+        }, 500).unref()
       }
     },
   }
