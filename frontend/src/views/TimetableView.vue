@@ -566,10 +566,8 @@ async function openDetailDialog(target) {
   detailTarget.value = target
   detailError.value = ''
   await nextTick()
-  detailDialog.value?.showModal()
+  if (detailDialog.value && !detailDialog.value.open) detailDialog.value.showModal()
   detailCloseBtn.value?.focus()
-
-
 }
 
 function closeDetailDialog() {
@@ -874,6 +872,7 @@ onBeforeUnmount(() => destinationsController?.abort())
     aria-labelledby="lesson-detail-title"
     class="m-auto max-h-[85vh] w-[min(32rem,calc(100%-2rem))] overflow-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-800 shadow-xl backdrop:bg-slate-900/40"
     @click="onDetailBackdropClick"
+    @close="detailTarget = null; detailError = ''"
   >
     <div v-if="detailInfo" class="space-y-4">
       <div class="flex items-start justify-between gap-3">

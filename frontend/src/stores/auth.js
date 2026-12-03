@@ -1,8 +1,33 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
-async function requestJson(path, options) {
-  const response = await fetch(path, { ...options, credentials: 'same-origin' })
+const DEFAULT_TIMEOUT_MS = 60_000
+
+async function requestJson(path, options = {}) {
+  const controller = new AbortController()
+  const externalSignal = options.signal
+  let timedOut = false
+  const onExternalAbort = () => controller.abort(externalSignal.reason)
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort(externalSignal.reason)
+    else externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+  }
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, DEFAULT_TIMEOUT_MS)
+
+  let response
+  try {
+    response = await fetch(path, { ...options, signal: controller.signal, credentials: 'same-origin' })
+  } catch (cause) {
+    if (timedOut) throw Object.assign(new Error('เซิร์ฟเวอร์ตอบสนองช้าเกินกำหนด กรุณาลองอีกครั้ง'), { code: 'TIMEOUT' })
+    throw cause
+  } finally {
+    clearTimeout(timer)
+    externalSignal?.removeEventListener('abort', onExternalAbort)
+  }
+
   const data = await response.json().catch(() => null)
   if (!response.ok) {
     throw Object.assign(new Error(data?.error?.message ?? `HTTP ${response.status}`), {
@@ -46,9 +71,15 @@ export const useAuth = defineStore('auth', () => {
 
   function initialize() {
     initialization ??= request('/api/auth/me')
-      .then((data) => { user.value = data.user })
+      .then((data) => {
+        user.value = data.user
+        sessionError.value = ''
+      })
       .catch((error) => {
-        if (error.status !== 401) sessionError.value = 'ตรวจสอบการเข้าสู่ระบบไม่ได้ กรุณาลองเข้าสู่ระบบอีกครั้ง'
+        if (error.status !== 401) {
+          sessionError.value = 'ตรวจสอบการเข้าสู่ระบบไม่ได้ กรุณาลองเข้าสู่ระบบอีกครั้ง'
+          initialization = null
+        }
       })
     return initialization
   }
@@ -67,6 +98,7 @@ export const useAuth = defineStore('auth', () => {
     revision++
     user.value = data.user
     sessionError.value = ''
+    initialization = Promise.resolve()
   }
 
   async function logout() {
