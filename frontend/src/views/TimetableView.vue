@@ -803,7 +803,7 @@ onBeforeUnmount(() => destinationsController?.abort())
     </section>
     <ActionModal v-if="imageError" error>{{ imageError }}</ActionModal>
 
-    <div v-if="selected && slots.length" ref="grid" class="mt-4 overflow-auto rounded-2xl border border-slate-200 bg-white">
+    <div v-if="selected && slots.length" ref="grid" class="mt-4 overflow-auto border border-slate-200 bg-white">
       <TimetableGrid
         :rows="selectedRows"
         :slots="slots"

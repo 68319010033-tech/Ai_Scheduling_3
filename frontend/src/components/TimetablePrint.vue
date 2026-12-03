@@ -19,7 +19,7 @@ const error = ref('')
 const chosen = computed(() => props.sections.flatMap((section) =>
   section.entries.filter((entry) => checked.value.includes(entry.key))
 ))
-const pages = computed(() => Math.ceil(chosen.value.length / (layout.value === 'portrait' ? 2 : 1)))
+const pages = computed(() => chosen.value.length)
 const subjectMap = computed(() => new Map(props.subjects.map((subject) => [subject.subject_id, subject])))
 
 function open() {
@@ -33,8 +33,12 @@ function toggleSection(entries, enabled) {
   const keys = new Set(entries.map((entry) => entry.key))
   checked.value = enabled ? [...new Set([...checked.value, ...keys])] : checked.value.filter((key) => !keys.has(key))
 }
-function legend(rows) {
-  return [...new Set(rows.map((row) => row.subject_id))].sort().map((id) => subjectMap.value.get(id)).filter(Boolean)
+function summary(rows) {
+  const counts = new Map()
+  for (const row of rows) counts.set(row.subject_id, (counts.get(row.subject_id) ?? 0) + 1)
+  return [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([id, count]) => ({
+    ...subjectMap.value.get(id), subject_id: id, count,
+  }))
 }
 function finishPrint() {
   printable.value = false
@@ -69,7 +73,7 @@ async function print() {
     <label class="mt-4 block text-sm font-semibold" for="pdf-layout">รูปแบบกระดาษ A4</label>
     <select id="pdf-layout" v-model="layout" class="mt-1 max-w-full rounded-lg border border-slate-300 px-3 py-2" :disabled="busy">
       <option value="landscape">แนวนอน · 1 ตารางต่อหน้า</option>
-      <option value="portrait">แนวตั้ง · 2 ตารางต่อหน้า</option>
+      <option value="portrait">แนวตั้ง · 1 ตารางต่อหน้า</option>
     </select>
     <div class="mt-5 flex gap-1 rounded-xl bg-slate-100 p-1" role="group" aria-label="ประเภทตาราง">
       <button v-for="section in sections" :key="section.mode" type="button" class="flex-1 rounded-lg px-2 py-2 font-semibold" :class="category === section.mode ? 'bg-primary-700 text-white' : 'text-slate-700'" :aria-pressed="category === section.mode" @click="category = section.mode; search = ''">
@@ -101,10 +105,15 @@ async function print() {
     <div v-if="printable" class="timetable-print" :class="`print-${layout}`">
       <article v-for="entry in chosen" :key="entry.key">
         <h1>{{ entry.label }} · {{ entry.title }}</h1>
+        <table class="print-summary">
+          <thead><tr><th>รหัสวิชา</th><th>ชื่อวิชา</th><th>ทฤษฎี</th><th>ปฏิบัติ</th><th>หน่วยกิต</th><th>จัดแล้ว (คาบ)</th></tr></thead>
+          <tbody><tr v-for="subject in summary(entry.rows)" :key="subject.subject_id">
+            <td>{{ subject.subject_id }}</td><td>{{ subject.subject_name }}</td><td>{{ subject.theory }}</td>
+            <td>{{ subject.practice }}</td><td>{{ subject.credit }}</td><td>{{ subject.count }}</td>
+          </tr></tbody>
+          <tfoot><tr><th colspan="5">รวมคาบเรียน</th><td>{{ entry.rows.length }}</td></tr></tfoot>
+        </table>
         <TimetableGrid :rows="entry.rows" :slots="slots" :mode="entry.mode" :names="names" :teachers="teachers" formal periods-only />
-        <ul class="print-legend">
-          <li v-for="subject in legend(entry.rows)" :key="subject.subject_id"><strong>{{ subject.subject_id }}</strong> {{ subject.subject_name }}</li>
-        </ul>
       </article>
     </div>
   </Teleport>
@@ -121,13 +130,16 @@ async function print() {
   .print-landscape { page: timetableLandscape; }
   .print-portrait { page: timetablePortrait; }
   .timetable-print article { break-inside: avoid; padding-bottom: 4mm; }
-  .print-landscape article:not(:last-child), .print-portrait article:nth-child(even):not(:last-child) { break-after: page; }
-  .timetable-print h1 { margin: 0 0 2mm; color: #111; font-size: 13pt; }
+  .timetable-print article:not(:last-child) { break-after: page; }
+  .timetable-print h1 { text-align: center; margin: 0 0 2mm; color: #111; font-size: 13pt; }
   .timetable-print .timetable-grid { min-width: 0; font-size: 9pt; }
   .timetable-print .timetable-grid td { height: 11mm; }
   .timetable-print .timetable-grid th, .timetable-print .timetable-grid td { padding: 1mm; border: 0.5pt solid #000; background: #fff; color: #000; }
   .timetable-print .grid-lesson, .timetable-print .grid-time { font-size: 7.5pt; padding: 0; }
-  .print-legend { margin-top: 2mm; columns: 3; column-gap: 4mm; font-size: 8pt; line-height: 1.35; }
-  .print-legend li { break-inside: avoid; }
+  .print-summary { border-collapse: collapse; width: 76%; margin-bottom: 2mm; font-size: 8pt; line-height: 1.2; text-align: center; }
+  .print-summary th, .print-summary td { border: .5pt solid #000; padding: .4mm 1mm; }
+  .timetable-print .timetable-grid { border-collapse: separate; border-spacing: 0; border-top: .5pt solid black; border-left: .5pt solid black; }
+  .timetable-print .timetable-grid :is(td, th) { border-width: 0 .5pt .5pt 0; }
+
 }
 </style>

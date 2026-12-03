@@ -2,6 +2,7 @@ export async function createWorkbook(rows, tables) {
   const { default: ExcelJS } = await import('exceljs')
   const workbook = new ExcelJS.Workbook()
   const slots = new Map(tables.timeslot.map((slot) => [slot.timeslot_id, slot]))
+  const teachers = new Map((tables.teacher ?? []).map((teacher) => [teacher.teacher_id, teacher.teacher_name]))
   const subjects = new Map(tables.subject.map((subject) => [subject.subject_id, subject]))
   const days = Object.entries({ Mon: 'จันทร์', Tue: 'อังคาร', Wed: 'พุธ', Thu: 'พฤหัสบดี', Fri: 'ศุกร์' })
   const periods = [...new Set(tables.timeslot.map((slot) => Number(slot.period)))].sort((a, b) => a - b)
@@ -59,7 +60,7 @@ export async function createWorkbook(rows, tables) {
           end++
         }
         if (end > i) sheet.mergeCells(line.number, i + 2, line.number, end + 2)
-        line.getCell(i + 2).value = `${lesson.subject_id}\n${subjects.get(lesson.subject_id).subject_name}\n${lesson.teacher_id} [${lesson.room_id}]`
+        line.getCell(i + 2).value = `${lesson.subject_id}\n${subjects.get(lesson.subject_id).subject_name}\n${teachers.get(lesson.teacher_id) || '—'}\n${lesson.room_id || '—'}`
         i = end
       }
     }
