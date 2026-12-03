@@ -9,6 +9,8 @@ const props = defineProps({
   colors: { type: Object, default: () => ({}) },
   mode: { type: String, required: true },
   formal: Boolean,
+  ruleLabels: Map,
+  leaderMeeting: Boolean,
   editable: Boolean,
   editMode: Boolean,
   activeBlockId: { type: String, default: '' },
@@ -132,6 +134,7 @@ function cellClasses(block) {
 function lessonClasses(lesson, block) {
   const id = lesson.event_id ? String(lesson.event_id) : block.eventId
   return {
+    'grid-lesson-muted': props.ruleLabels && !props.ruleLabels.get(lesson)?.length,
     'grid-lesson-interactive': Boolean(id || !props.editable),
     'grid-lesson-draggable': Boolean(props.editable && id),
     'grid-lesson-touch-drag': Boolean(props.editable && props.editMode && id),
@@ -292,6 +295,7 @@ onBeforeUnmount(() => {
           @pointerleave="onEmptyCellHover(null)"
         >
           <span v-if="block.time" class="grid-time">{{ block.time }}</span>
+          <span v-if="leaderMeeting && day === 'Tue' && block.period === 8" class="grid-time">B · เวลาประชุมครูหัวหน้า</span>
           <span v-if="block.period === 5">พัก</span>
           <div
             v-for="(lesson, index) in block.lessons"
@@ -308,6 +312,7 @@ onBeforeUnmount(() => {
             @keydown.space.prevent="onLessonClick(lesson, block)"
           >
             <strong>{{ lesson.subject_id }}</strong>
+            <span v-for="label in ruleLabels?.get(lesson)" :key="label" class="rounded border border-current px-1 font-semibold">{{ label }}</span>
             <span v-if="names[lesson.subject_id]" class="block">{{ names[lesson.subject_id] }}</span>
             <span v-if="mode !== 'group'" class="block">{{ lesson.group_id }}</span>
             <span class="block">{{ teachers[lesson.teacher_id] || '—' }}</span>
@@ -329,6 +334,7 @@ onBeforeUnmount(() => {
 .grid-break { text-align: center; }
 .grid-lesson { box-sizing: border-box; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: .25rem; border-radius: .35rem; line-height: 1.35; font-size: .75rem; transition: box-shadow .15s, opacity .15s; }
 .timetable-grid td:has(.grid-lesson ~ .grid-lesson) .grid-lesson, .timetable-grid td:has(> .grid-time) .grid-lesson { height: auto; }
+.grid-lesson-muted { opacity: .48; }
 .grid-lesson-interactive { cursor: pointer; }
 .grid-lesson-draggable { cursor: grab; user-select: none; }
 .grid-lesson-touch-drag { touch-action: none; }
