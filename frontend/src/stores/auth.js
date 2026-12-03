@@ -53,12 +53,16 @@ export const useAuth = defineStore('auth', () => {
     return initialization
   }
 
-  async function signIn(mode, credentials) {
-    const data = await requestJson(`/api/auth/${mode}`, {
+  function postAuth(path, body) {
+    return requestJson(`/api/auth/${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(credentials),
+      body: JSON.stringify(body),
     })
+  }
+
+  async function signIn(mode, credentials) {
+    const data = await postAuth(mode, credentials)
     if (!data.user?.id) throw new Error('API ไม่ได้ส่งข้อมูลบัญชี')
     revision++
     user.value = data.user
@@ -70,7 +74,13 @@ export const useAuth = defineStore('auth', () => {
     await requestJson('/api/auth/logout', { method: 'POST' })
     revision++
     user.value = null
+    window.google?.accounts?.id?.disableAutoSelect?.()
   }
 
-  return { user, sessionError, initialize, signIn, logout, request }
+  return {
+    user, sessionError, initialize, signIn, logout, request,
+    getConfig: () => requestJson('/api/auth/config'),
+    requestReset: (email) => postAuth('forgot-password', { email }),
+    resetPassword: (email, code, newPassword) => postAuth('reset-password', { email, code, newPassword }),
+  }
 })
