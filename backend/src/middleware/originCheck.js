@@ -16,7 +16,8 @@ export function createOriginMiddleware(config) {
       res.setHeader('Access-Control-Allow-Origin', origin)
       res.setHeader('Access-Control-Allow-Credentials', 'true')
       res.setHeader('Vary', 'Origin')
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Idempotency-Key')
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Idempotency-Key, X-Request-Id')
+      res.setHeader('Access-Control-Expose-Headers', 'X-Request-Id, X-Schedule-Valid')
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
     }
 

@@ -6,40 +6,239 @@ import { validateDatasetTables } from '../lib/datasetService.js'
 import { computeScheduleAnalytics, validateScheduleRows } from '../lib/validator.js'
 import { runPythonWorker } from '../lib/solverRunner.js'
 
-function formatJob(job) {
-  return {
-    id: job.id,
-    jobId: job.id,
-    datasetId: job.datasetId,
-    datasetVersion: job.datasetVersion,
-    status: job.status,
-    solverStatus: job.solverStatus || null,
-    solver: job.solver || 'OR-Tools CP-SAT',
-    seed: job.seed,
-    rules: ruleIdsToMap(job.enabledRuleIds),
-    enabledRuleIds: job.enabledRuleIds || [],
-    enabledCodes: job.enabledCodes || [],
-    scheduleId: job.scheduleId || null,
-    elapsedMs: job.elapsedMs ?? null,
-    validationValid: job.validationValid ?? null,
-    totalViolations: job.totalViolations ?? null,
-    diagnosis: job.diagnosis || [],
-    error: job.error || null,
-    createdAt: job.createdAt,
-    startedAt: job.startedAt || null,
-    finishedAt: job.finishedAt || null,
-  }
-}
-
 export function createSolveJobsRouter({ config, store, requireAuth }) {
   const router = express.Router()
-  const activeRunners = new Map()
+  const maxConcurrent = Math.max(1, Number(config.maxConcurrentSolves || 1))
+  const pendingQueue = []
+  const runningJobs = new Map() // jobId -> { runner, startedAt }
+
+  function getQueuePosition(jobId) {
+    if (runningJobs.has(jobId)) return 0
+    const idx = pendingQueue.findIndex((item) => item.jobId === jobId)
+    return idx === -1 ? null : idx + 1
+  }
+
+  function formatJob(job) {
+    return {
+      id: job.id,
+      jobId: job.id,
+      requestId: job.requestId || null,
+      datasetId: job.datasetId,
+      datasetVersion: job.datasetVersion,
+      status: job.status,
+      queuePosition:
+        job.status === 'queued' || job.status === 'running' ? getQueuePosition(job.id) : null,
+      queueLength: pendingQueue.length,
+      runningCount: runningJobs.size,
+      maxConcurrentSolves: maxConcurrent,
+      solverStatus: job.solverStatus || null,
+      solver: job.solver || 'OR-Tools CP-SAT',
+      seed: job.seed,
+      rules: ruleIdsToMap(job.enabledRuleIds),
+      enabledRuleIds: job.enabledRuleIds || [],
+      enabledCodes: job.enabledCodes || [],
+      scheduleId: job.scheduleId || null,
+      elapsedMs: job.elapsedMs ?? null,
+      validationValid: job.validationValid ?? null,
+      totalViolations: job.totalViolations ?? null,
+      diagnosis: job.diagnosis || [],
+      error: job.error || null,
+      createdAt: job.createdAt,
+      startedAt: job.startedAt || null,
+      finishedAt: job.finishedAt || null,
+    }
+  }
+
+  function logJob(event, meta) {
+    if (process.env.NODE_ENV === 'test' || process.env.SILENT_HTTP_LOGS === '1') return
+    console.log(`[solve-job] ${event}`, JSON.stringify(meta))
+  }
+
+  function drainQueue() {
+    while (runningJobs.size < maxConcurrent && pendingQueue.length > 0) {
+      const entry = pendingQueue.shift()
+      // Reserve concurrency slot synchronously before async execution begins
+      runningJobs.set(entry.jobId, { runner: null, startedAt: Date.now() })
+      executeQueuedJob(entry)
+    }
+  }
+
+  async function executeQueuedJob(entry) {
+    const {
+      jobId,
+      userId,
+      requestId,
+      datasetSnapshot,
+      rulesMap,
+      enabledRuleIds,
+      enabledCodes,
+      seed,
+      timeLimitSec,
+      workers,
+    } = entry
+
+    try {
+      const current = await store.get('solveJobs', jobId)
+      if (!current || current.status === 'cancelled') {
+        return
+      }
+
+      current.status = 'running'
+      current.startedAt = new Date().toISOString()
+      current.updatedAt = current.startedAt
+      await store.set('solveJobs', jobId, current)
+      logJob('started', { jobId, requestId, datasetId: current.datasetId, rules: enabledCodes, seed })
+
+      const runner = runPythonWorker({
+        config,
+        scriptName: 'solve.py',
+        payload: {
+          tables: datasetSnapshot.tables,
+          decisions: datasetSnapshot.decisions,
+          rules: rulesMap,
+          options: {
+            seed,
+            timeLimitSec,
+            workers,
+          },
+        },
+        timeoutMs: (timeLimitSec + 15) * 1000,
+      })
+
+      const slot = runningJobs.get(jobId)
+      if (slot) slot.runner = runner
+
+      const { result, stderr } = await runner.promise
+
+      const latest = await store.get('solveJobs', jobId)
+      if (!latest || latest.status === 'cancelled') {
+        return
+      }
+
+      const finishedAt = new Date().toISOString()
+      latest.solverStatus = result.status
+      latest.elapsedMs = result.elapsedMs
+      latest.diagnosis = result.diagnosis || []
+      latest.finishedAt = finishedAt
+      latest.updatedAt = finishedAt
+
+      if (result.status === 'OPTIMAL' || result.status === 'FEASIBLE') {
+        const validation = validateScheduleRows({
+          tables: datasetSnapshot.tables,
+          decisions: datasetSnapshot.decisions,
+          rulesMap,
+          rows: result.rows || [],
+        })
+        const analytics = computeScheduleAnalytics({
+          tables: datasetSnapshot.tables,
+          rows: result.rows || [],
+        })
+
+        const scheduleId = newId('sch')
+        const schedule = {
+          id: scheduleId,
+          ownerId: userId,
+          name: `${datasetSnapshot.datasetName} (${enabledCodes.length ? enabledCodes.join('+') : 'Baseline'})`,
+          saved: false,
+          jobId,
+          datasetId: datasetSnapshot.datasetId,
+          datasetName: datasetSnapshot.datasetName,
+          datasetVersion: datasetSnapshot.datasetVersion,
+          seed,
+          solver: result.solver || 'OR-Tools CP-SAT',
+          strategy: result.strategy || 'block-packed-soft',
+          solverStatus: result.status,
+          elapsedMs: result.elapsedMs,
+          enabledRuleIds,
+          enabledCodes,
+          events: result.events || [],
+          rows: result.rows || [],
+          notices: result.notices || [],
+          softMetrics: result.softMetrics || null,
+          editHistory: [],
+          validation,
+          analytics,
+          datasetSnapshot,
+          createdAt: finishedAt,
+          updatedAt: finishedAt,
+        }
+
+        await store.set('schedules', scheduleId, schedule)
+
+        latest.status = 'succeeded'
+        latest.scheduleId = scheduleId
+        latest.validationValid = validation.valid
+        latest.totalViolations = validation.totalViolations
+      } else {
+        const primary = result.diagnosis?.[0] || null
+        latest.status = 'failed'
+        latest.error = {
+          code: primary?.code || `SOLVER_${result.status || 'FAILED'}`,
+          message:
+            primary?.problem ||
+            primary?.message ||
+            'ไม่สามารถจัดตารางได้ตามเงื่อนไขที่กำหนด',
+          where: primary?.where || null,
+          howToFix: primary?.howToFix || null,
+        }
+      }
+
+      await store.set('solveJobs', jobId, latest)
+      logJob('finished', {
+        jobId,
+        requestId,
+        status: latest.status,
+        solverStatus: latest.solverStatus,
+        elapsedMs: latest.elapsedMs,
+        scheduleId: latest.scheduleId,
+        ...(stderr ? { stderr: stderr.slice(0, 300) } : {}),
+      })
+    } catch (err) {
+      const latest = await store.get('solveJobs', jobId)
+      if (!latest) return
+      if (err?.cancelled || latest.status === 'cancelled') {
+        latest.status = 'cancelled'
+        latest.finishedAt = new Date().toISOString()
+        latest.updatedAt = latest.finishedAt
+        await store.set('solveJobs', jobId, latest)
+        logJob('cancelled', { jobId, requestId })
+        return
+      }
+
+      latest.status = 'failed'
+      latest.solverStatus = 'WORKER_ERROR'
+      latest.finishedAt = new Date().toISOString()
+      latest.updatedAt = latest.finishedAt
+      latest.error = {
+        code: 'WORKER_EXECUTION_ERROR',
+        message: 'เกิดข้อผิดพลาดในการรันตัวจัดตาราง Python worker',
+        where: { component: 'worker/solve.py' },
+        howToFix: 'ตรวจสอบ PYTHON_BIN, การติดตั้ง OR-Tools และ log ของเซิร์ฟเวอร์แล้วลองใหม่',
+        details: err.message,
+      }
+      await store.set('solveJobs', jobId, latest)
+      logJob('error', { jobId, requestId, error: err.message })
+    } finally {
+      runningJobs.delete(jobId)
+      drainQueue()
+    }
+  }
 
   router.use(requireAuth)
+
+  // Queue inspection endpoint (useful for status banners)
+  router.get('/queue/status', (_req, res) => {
+    res.json({
+      runningCount: runningJobs.size,
+      queuedCount: pendingQueue.length,
+      maxConcurrentSolves: maxConcurrent,
+    })
+  })
 
   router.post('/', async (req, res, next) => {
     try {
       const userId = String(req.user.id)
+      const requestId = req.requestId || null
       const idempotencyKey = String(req.get('Idempotency-Key') || '').trim()
 
       if (idempotencyKey) {
@@ -77,14 +276,16 @@ export function createSolveJobsRouter({ config, store, requireAuth }) {
         }
       }
 
-      // Verify dataset has no blocking schema/FK errors
       const dsCheck = validateDatasetTables(dataset.tables, dataset.decisions)
       if (dsCheck.blockingCount > 0) {
         throw new AppError(
           422,
           'DATASET_HAS_BLOCKING_ISSUES',
           `ชุดข้อมูลยังมีข้อผิดพลาดสำคัญ ${dsCheck.blockingCount} รายการ กรุณาแก้ไขก่อนจัดตาราง`,
-          { blockingCount: dsCheck.blockingCount, issues: dsCheck.issues.filter((i) => i.severity === 'error').slice(0, 10) }
+          {
+            blockingCount: dsCheck.blockingCount,
+            issues: dsCheck.issues.filter((i) => i.severity === 'error').slice(0, 10),
+          }
         )
       }
 
@@ -111,6 +312,7 @@ export function createSolveJobsRouter({ config, store, requireAuth }) {
       const job = {
         id: jobId,
         ownerId: userId,
+        requestId,
         datasetId: dataset.id,
         datasetVersion: dataset.version,
         status: 'queued',
@@ -138,7 +340,6 @@ export function createSolveJobsRouter({ config, store, requireAuth }) {
         await store.setIndex('solveIdempotency', `${userId}::${idempotencyKey}`, jobId)
       }
 
-      // Snapshot tables & decisions so dataset mutations or deletions won't affect this job/schedule
       const datasetSnapshot = {
         datasetId: dataset.id,
         datasetName: dataset.name,
@@ -147,132 +348,28 @@ export function createSolveJobsRouter({ config, store, requireAuth }) {
         decisions: structuredClone(dataset.decisions || { advisorMap: {}, shared: {} }),
       }
 
-      // Execute worker asynchronously
-      setImmediate(async () => {
-        const current = await store.get('solveJobs', jobId)
-        if (!current || current.status === 'cancelled') return
-
-        current.status = 'running'
-        current.startedAt = new Date().toISOString()
-        current.updatedAt = current.startedAt
-        await store.set('solveJobs', jobId, current)
-
-        const runner = runPythonWorker({
-          config,
-          scriptName: 'solve.py',
-          payload: {
-            tables: datasetSnapshot.tables,
-            decisions: datasetSnapshot.decisions,
-            rules: rulesMap,
-            options: {
-              seed,
-              timeLimitSec,
-              workers,
-            },
-          },
-          timeoutMs: (timeLimitSec + 15) * 1000,
-        })
-        activeRunners.set(jobId, runner)
-
-        try {
-          const { result } = await runner.promise
-          activeRunners.delete(jobId)
-
-          const latest = await store.get('solveJobs', jobId)
-          if (!latest || latest.status === 'cancelled') return
-
-          const finishedAt = new Date().toISOString()
-          latest.solverStatus = result.status
-          latest.elapsedMs = result.elapsedMs
-          latest.diagnosis = result.diagnosis || []
-          latest.finishedAt = finishedAt
-          latest.updatedAt = finishedAt
-
-          if (result.status === 'OPTIMAL' || result.status === 'FEASIBLE') {
-            const validation = validateScheduleRows({
-              tables: datasetSnapshot.tables,
-              decisions: datasetSnapshot.decisions,
-              rulesMap,
-              rows: result.rows || [],
-            })
-            const analytics = computeScheduleAnalytics({
-              tables: datasetSnapshot.tables,
-              rows: result.rows || [],
-            })
-
-            const scheduleId = newId('sch')
-            const schedule = {
-              id: scheduleId,
-              ownerId: userId,
-              name: `${datasetSnapshot.datasetName} (${enabledCodes.length ? enabledCodes.join('+') : 'Baseline'})`,
-              saved: false,
-              jobId,
-              datasetId: datasetSnapshot.datasetId,
-              datasetName: datasetSnapshot.datasetName,
-              datasetVersion: datasetSnapshot.datasetVersion,
-              seed,
-              solver: result.solver || 'OR-Tools CP-SAT',
-              strategy: result.strategy || 'block-packed-soft',
-              solverStatus: result.status,
-              elapsedMs: result.elapsedMs,
-              enabledRuleIds,
-              enabledCodes,
-              events: result.events || [],
-              rows: result.rows || [],
-              notices: result.notices || [],
-              softMetrics: result.softMetrics || null,
-              validation,
-              analytics,
-              datasetSnapshot,
-              createdAt: finishedAt,
-              updatedAt: finishedAt,
-            }
-
-            await store.set('schedules', scheduleId, schedule)
-
-            latest.status = 'succeeded'
-            latest.scheduleId = scheduleId
-            latest.validationValid = validation.valid
-            latest.totalViolations = validation.totalViolations
-          } else {
-            const primary = result.diagnosis?.[0] || null
-            latest.status = 'failed'
-            latest.error = {
-              code: primary?.code || `SOLVER_${result.status || 'FAILED'}`,
-              message:
-                primary?.problem ||
-                primary?.message ||
-                'ไม่สามารถจัดตารางได้ตามเงื่อนไขที่กำหนด',
-              where: primary?.where || null,
-              howToFix: primary?.howToFix || null,
-            }
-          }
-
-          await store.set('solveJobs', jobId, latest)
-        } catch (err) {
-          activeRunners.delete(jobId)
-          const latest = await store.get('solveJobs', jobId)
-          if (!latest) return
-          if (err?.cancelled || latest.status === 'cancelled') {
-            latest.status = 'cancelled'
-            latest.finishedAt = new Date().toISOString()
-            latest.updatedAt = latest.finishedAt
-            await store.set('solveJobs', jobId, latest)
-            return
-          }
-
-          latest.status = 'failed'
-          latest.solverStatus = 'WORKER_ERROR'
-          latest.finishedAt = new Date().toISOString()
-          latest.updatedAt = latest.finishedAt
-          latest.error = {
-            code: 'WORKER_EXECUTION_ERROR',
-            message: 'เกิดข้อผิดพลาดในการรันตัวจัดตาราง Python worker',
-            details: err.message,
-          }
-          await store.set('solveJobs', jobId, latest)
-        }
+      pendingQueue.push({
+        jobId,
+        userId,
+        requestId,
+        datasetSnapshot,
+        rulesMap,
+        enabledRuleIds,
+        enabledCodes,
+        seed,
+        timeLimitSec,
+        workers,
       })
+
+      logJob('enqueued', {
+        jobId,
+        requestId,
+        queueLength: pendingQueue.length,
+        runningCount: runningJobs.size,
+      })
+
+      // Trigger queue drain on next tick so 202 returns immediately with accurate queue state
+      setImmediate(() => drainQueue())
 
       return res.status(202).json(formatJob(job))
     } catch (err) {
@@ -289,6 +386,35 @@ export function createSolveJobsRouter({ config, store, requireAuth }) {
       if (String(job.ownerId) !== String(req.user.id)) {
         throw new AppError(403, 'FORBIDDEN', 'คุณไม่มีสิทธิ์เข้าถึงงานจัดตารางนี้')
       }
+
+      // Recover orphaned jobs left behind by a server restart (e.g., Render redeploy/sleep)
+      if (
+        (job.status === 'queued' || job.status === 'running') &&
+        !runningJobs.has(job.id) &&
+        !pendingQueue.some((item) => item.jobId === job.id)
+      ) {
+        const now = new Date().toISOString()
+        const diag = {
+          code: 'SERVER_RESTARTED',
+          message: 'เซิร์ฟเวอร์ถูกรีสตาร์ตระหว่างกำลังจัดตาราง งานนี้จึงถูกหยุดลง',
+          problem: 'เซิร์ฟเวอร์ถูกรีสตาร์ตระหว่างกำลังจัดตาราง งานนี้จึงถูกหยุดลง',
+          where: { component: 'backend-worker-queue', jobId: job.id },
+          howToFix: 'กรุณากดสั่งจัดตารางใหม่อีกครั้ง',
+        }
+        job.status = 'failed'
+        job.solverStatus = 'SERVER_RESTARTED'
+        job.finishedAt = now
+        job.updatedAt = now
+        job.diagnosis = [diag]
+        job.error = {
+          code: diag.code,
+          message: diag.problem,
+          where: diag.where,
+          howToFix: diag.howToFix,
+        }
+        await store.set('solveJobs', job.id, job)
+      }
+
       return res.json(formatJob(job))
     } catch (err) {
       return next(err)
@@ -311,10 +437,17 @@ export function createSolveJobsRouter({ config, store, requireAuth }) {
         job.updatedAt = job.finishedAt
         await store.set('solveJobs', job.id, job)
 
-        const runner = activeRunners.get(job.id)
-        if (runner) {
-          runner.cancel()
-          activeRunners.delete(job.id)
+        // Remove if still waiting in pendingQueue
+        const qIdx = pendingQueue.findIndex((item) => item.jobId === job.id)
+        if (qIdx !== -1) {
+          pendingQueue.splice(qIdx, 1)
+          logJob('cancelled_from_queue', { jobId: job.id, requestId: job.requestId })
+        }
+
+        // Kill running worker if active
+        const active = runningJobs.get(job.id)
+        if (active?.runner) {
+          active.runner.cancel()
         }
       }
 

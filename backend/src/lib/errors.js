@@ -8,12 +8,15 @@ export class AppError extends Error {
   }
 }
 
-export function errorHandler(err, _req, res, _next) {
+export function errorHandler(err, req, res, _next) {
+  const requestId = req?.requestId || null
+
   if (err instanceof AppError) {
     return res.status(err.status).json({
       error: {
         code: err.code,
         message: err.message,
+        ...(requestId ? { requestId } : {}),
         ...(err.details != null ? { details: err.details } : {}),
       },
     })
@@ -24,15 +27,17 @@ export function errorHandler(err, _req, res, _next) {
       error: {
         code: 'INVALID_JSON',
         message: 'รูปแบบข้อมูล JSON ไม่ถูกต้อง กรุณาตรวจสอบคำขออีกครั้ง',
+        ...(requestId ? { requestId } : {}),
       },
     })
   }
 
-  console.error('[server error]', err)
+  console.error(`[server error] requestId=${requestId || '-'}`, err)
   return res.status(500).json({
     error: {
       code: 'INTERNAL_SERVER_ERROR',
       message: 'เกิดข้อผิดพลาดภายในเซิร์ฟเวอร์ กรุณาลองใหม่อีกครั้ง',
+      ...(requestId ? { requestId } : {}),
     },
   })
 }

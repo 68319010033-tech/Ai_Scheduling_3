@@ -4,9 +4,11 @@ import { normalizeRulesInput, ruleIdsToMap } from '../lib/rulesCatalog.js'
 import { rowsToCsv } from '../lib/datasetService.js'
 import { computeScheduleAnalytics, validateScheduleRows } from '../lib/validator.js'
 import { applyScheduleEdit, findAvailableSlots } from '../lib/scheduleEditor.js'
+import { renderScheduleHtml } from '../lib/htmlExporter.js'
 import { runPythonWorker } from '../lib/solverRunner.js'
 
 const OUTPUT_CSV_COLUMNS = ['group_id', 'timeslot_id', 'subject_id', 'teacher_id', 'room_id']
+const MAX_EDIT_HISTORY = 10
 
 function assertOwner(schedule, userId) {
   if (!schedule) {
@@ -38,6 +40,8 @@ function summarizeSchedule(s) {
     valid: Boolean(s.validation?.valid),
     totalViolations: s.validation?.totalViolations ?? 0,
     totalPeriods: s.rows?.length ?? 0,
+    canUndo: Array.isArray(s.editHistory) && s.editHistory.length > 0,
+    undoDepth: Array.isArray(s.editHistory) ? s.editHistory.length : 0,
     createdAt: s.createdAt,
     updatedAt: s.updatedAt,
   }
@@ -268,7 +272,31 @@ export function createSchedulesRouter({ config, store, requireAuth }) {
         })
       }
 
-      throw new AppError(400, 'INVALID_EXPORT_FORMAT', `ไม่รองรับรูปแบบการส่งออก "${format}" (ใช้ csv หรือ report)`)
+      if (format === 'html') {
+        const analytics =
+          schedule.analytics ||
+          computeScheduleAnalytics({
+            tables: schedule.datasetSnapshot?.tables,
+            rows: schedule.rows || [],
+          })
+        const detail = enrichScheduleDetail(schedule)
+        const html = renderScheduleHtml({
+          schedule,
+          enrichedRows: detail.rows,
+          validation,
+          analytics,
+          view: req.query.view || 'all',
+        })
+        res.setHeader('Content-Type', 'text/html; charset=utf-8')
+        res.setHeader('X-Schedule-Valid', String(validation.valid))
+        return res.send(html)
+      }
+
+      throw new AppError(
+        400,
+        'INVALID_EXPORT_FORMAT',
+        `ไม่รองรับรูปแบบการส่งออก "${format}" (ใช้ csv, report หรือ html)`
+      )
     } catch (err) {
       return next(err)
     }
@@ -320,6 +348,15 @@ export function createSchedulesRouter({ config, store, requireAuth }) {
       }
 
       if (!edited.dryRun) {
+        const history = Array.isArray(schedule.editHistory) ? [...schedule.editHistory] : []
+        history.push({
+          action: edited.action,
+          savedAt: new Date().toISOString(),
+          events: structuredClone(schedule.events || []),
+          rows: structuredClone(schedule.rows || []),
+        })
+        while (history.length > MAX_EDIT_HISTORY) history.shift()
+        previewSchedule.editHistory = history
         previewSchedule.updatedAt = new Date().toISOString()
         await store.set('schedules', schedule.id, previewSchedule)
       }
@@ -331,11 +368,64 @@ export function createSchedulesRouter({ config, store, requireAuth }) {
         dryRun: edited.dryRun,
         applied: !edited.dryRun,
         valid: edited.validation.valid,
+        canUndo: detail.canUndo,
+        undoDepth: detail.undoDepth,
         events: detail.events,
         rows: detail.rows,
         validation: detail.validation,
         analytics: detail.analytics,
         notices: edited.notices,
+      })
+    } catch (err) {
+      return next(err)
+    }
+  })
+
+  router.post('/:id/undo', async (req, res, next) => {
+    try {
+      const schedule = await store.get('schedules', req.params.id)
+      assertOwner(schedule, req.user.id)
+
+      const history = Array.isArray(schedule.editHistory) ? [...schedule.editHistory] : []
+      if (history.length === 0) {
+        throw new AppError(400, 'NOTHING_TO_UNDO', 'ไม่มีประวัติการแก้ไขให้ย้อนกลับ')
+      }
+
+      const previous = history.pop()
+      const rulesMap = ruleIdsToMap(schedule.enabledRuleIds)
+      const validation = validateScheduleRows({
+        tables: schedule.datasetSnapshot?.tables,
+        decisions: schedule.datasetSnapshot?.decisions,
+        rulesMap,
+        rows: previous.rows || [],
+      })
+      const analytics = computeScheduleAnalytics({
+        tables: schedule.datasetSnapshot?.tables,
+        rows: previous.rows || [],
+      })
+
+      const restored = {
+        ...schedule,
+        events: previous.events || [],
+        rows: previous.rows || [],
+        editHistory: history,
+        validation,
+        analytics,
+        updatedAt: new Date().toISOString(),
+      }
+      await store.set('schedules', schedule.id, restored)
+
+      const detail = enrichScheduleDetail(restored)
+      return res.json({
+        scheduleId: schedule.id,
+        undoneAction: previous.action,
+        canUndo: detail.canUndo,
+        undoDepth: detail.undoDepth,
+        valid: detail.validation.valid,
+        events: detail.events,
+        rows: detail.rows,
+        validation: detail.validation,
+        analytics: detail.analytics,
       })
     } catch (err) {
       return next(err)
