@@ -20,7 +20,6 @@ const serverTables = ref(null)
 const lockedRules = ref(false)
 const error = ref('')
 const exporting = ref(false)
-const choiceCount = computed(() => Object.values(on.value).filter(Boolean).length)
 watch(scheduleResult, (result) => {
   if (!result) return
   rows.value = result.rows
@@ -94,10 +93,6 @@ async function exportExcel() {
   />
 
   <section v-if="results.length" class="card mt-4" aria-live="polite">
-    <p v-if="choiceCount !== 2" class="mb-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-800" role="status">
-      <AlertTriangle class="mt-0.5 size-4 shrink-0" />
-      <span>{{ tr(`คำเตือน: ตารางนี้ใช้เงื่อนไขพิเศษ ${choiceCount} ข้อ (โจทย์แข่งกำหนดจับสลาก 2 ข้อ — แต่ยังสามารถส่งออกไฟล์ได้ตามปกติ)`, `Warning: This timetable uses ${choiceCount} special condition(s) (the competition draw uses 2 — exporting is still enabled).`) }}</span>
-    </p>
     <div class="flex flex-wrap items-center justify-between gap-2">
       <h2 class="text-lg font-bold">{{ tr('ผลการตรวจ', 'Validation Report') }}</h2>
       <span class="status-chip" :class="canDownload ? 'bg-emerald-50 text-primary-700' : 'bg-amber-50 text-amber-800'">{{ canDownload ? tr('พร้อมส่งออก', 'Ready to Export') : tr('ยังไม่พร้อมส่งออก', 'Not Ready') }}</span>
