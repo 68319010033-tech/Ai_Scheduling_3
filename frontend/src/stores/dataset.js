@@ -72,11 +72,11 @@ export const useDataset = defineStore('dataset', () => {
     return i
   }
 
-  function removeRow(type, i) {
+  function removeRow(type, i, reason = 'ผู้แข่งขันลบแถวในหน้าตรวจสอบข้อมูล') {
     const rows = tables.value[type]?.rows
     if (!rows?.[i]) return
     const [row] = rows.splice(i, 1)
-    recordChange({ kind: 'remove', type, i, row }, '*', JSON.stringify(row), '', 'ผู้แข่งขันลบแถวในหน้าตรวจสอบข้อมูล')
+    recordChange({ kind: 'remove', type, i, row }, '*', JSON.stringify(row), '', reason)
   }
 
   function undo() {

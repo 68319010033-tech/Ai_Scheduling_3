@@ -47,8 +47,11 @@ export function validateAll(tables) {
     if (!rows[type]) return
     const seen = new Set()
     rows[type].forEach((r, i) => {
-      const k = `${r[a]}|${r[b]}`
-      if (seen.has(k)) add(severity, type, i, b, `คู่ ${r[a]} – ${r[b]} ซ้ำ`, hint)
+      const k = JSON.stringify([r[a], r[b]])
+      if (seen.has(k)) {
+        issues.push({ severity, type, file: TYPES[type].file, row: i, column: b,
+          message: `คู่ ${r[a]} – ${r[b]} ซ้ำ`, fix: hint, duplicatePair: true })
+      }
       seen.add(k)
     })
   }

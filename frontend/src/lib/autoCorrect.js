@@ -8,6 +8,14 @@ export function suggestCorrection(issue, tables, history) {
   const { type, row, column, reference } = issue
   const value = tables[type]?.rows[row]?.[column]
   if (value == null || !String(value).trim()) return null
+  if (issue.duplicatePair) {
+    const entries = tables[type].rows
+    const current = entries[row]
+    const first = entries.findIndex((entry, index) => index < row &&
+      Object.keys(entry).length === Object.keys(current).length &&
+      Object.keys(current).every((key) => Object.hasOwn(entry, key) && entry[key] === current[key]))
+    return first >= 0 ? { duplicateOf: first } : null
+  }
   const normalized = String(value).trim().toLowerCase()
   if (reference) {
     const { target, key } = reference
