@@ -16,6 +16,7 @@ const password = ref('')
 const reveal = ref(false)
 const busy = ref(false)
 const error = ref('')
+const fieldError = ref({})
 const notice = ref('')
 const code = ref('')
 const config = ref(null)
@@ -53,6 +54,7 @@ function resetFields() {
   password.value = ''
   code.value = ''
   reveal.value = false
+  fieldError.value = {}
   error.value = ''
   notice.value = ''
 }
@@ -73,10 +75,15 @@ async function showRecovery(step) {
 async function run(action) {
   if (busy.value) return
   busy.value = true
+  fieldError.value = {}
   error.value = ''
   try {
     await action()
   } catch (cause) {
+    if (cause.code === 'EMAIL_ALREADY_EXISTS') {
+      fieldError.value = { email: cause.message }
+      return
+    }
     error.value = cause.message || 'เชื่อมต่อไม่ได้ กรุณาลองอีกครั้ง'
   } finally {
     busy.value = false
@@ -95,7 +102,17 @@ function signInGoogle(credential) {
   return run(() => completeSignIn('google', { credential }))
 }
 
-function submit() {
+function submit(event) {
+  fieldError.value = {}
+  error.value = ''
+  for (const input of event.currentTarget.querySelectorAll('input')) {
+    const invalidName = input.name === 'name' && input.value.trim().length < 2
+    if (invalidName || !input.validity.valid) {
+      fieldError.value = { [input.name]: invalidName ? 'กรุณากรอกชื่อผู้ใช้อย่างน้อย 2 ตัวอักษร' : input.validationMessage }
+      input.focus()
+      return
+    }
+  }
   if (recovery.value && !config.value?.emailResetEnabled) return
   return run(async () => {
     const address = email.value.trim()
@@ -148,24 +165,27 @@ function submit() {
       <div v-if="recovery && !config?.emailResetEnabled" role="status" class="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
         {{ configLoading ? 'กำลังตรวจสอบบริการส่งอีเมล…' : 'ขณะนี้ระบบส่งรหัสทางอีเมลยังไม่พร้อมใช้งาน กรุณาติดต่อผู้ดูแลระบบ' }}
       </div>
-      <form v-if="(recovery && config?.emailResetEnabled) || (!recovery && config?.passwordAuthEnabled !== false)" class="mt-6 space-y-4" @submit.prevent="submit">
+      <form v-if="(recovery && config?.emailResetEnabled) || (!recovery && config?.passwordAuthEnabled !== false)" class="mt-6 space-y-4" novalidate @submit.prevent="submit" @input="fieldError = {}; error = ''">
         <label v-if="registering" class="block font-semibold">
           ชื่อผู้ใช้
           <span class="relative mt-1 block">
             <UserRound class="pointer-events-none absolute left-3 top-1/2 size-[18px] -translate-y-1/2 text-slate-500" aria-hidden="true" />
-            <input v-model="name" autocomplete="name" minlength="2" required class="auth-input pl-10" />
+            <input name="name" :aria-invalid="!!fieldError.name" :aria-describedby="fieldError.name ? 'auth-name-error' : undefined" v-model="name" autocomplete="name" minlength="2" required class="auth-input pl-10" />
           </span>
+        <span v-if="fieldError.name" id="auth-name-error" role="alert" class="mt-1 block text-sm font-normal text-red-700">{{ fieldError.name }}</span>
         </label>
         <label class="block font-semibold">
           อีเมล
           <span class="relative mt-1 block">
             <Mail class="pointer-events-none absolute left-3 top-1/2 size-[18px] -translate-y-1/2 text-slate-500" aria-hidden="true" />
-            <input v-model="email" type="email" autocomplete="email" :readonly="recovery === 'reset'" required class="auth-input pl-10 read-only:bg-slate-50" />
+            <input name="email" :aria-invalid="!!fieldError.email" :aria-describedby="fieldError.email ? 'auth-email-error' : undefined" v-model="email" type="email" autocomplete="email" :readonly="recovery === 'reset'" required class="auth-input pl-10 read-only:bg-slate-50" />
           </span>
+        <span v-if="fieldError.email" id="auth-email-error" role="alert" class="mt-1 block text-sm font-normal text-red-700">{{ fieldError.email }}</span>
         </label>
         <label v-if="recovery === 'reset'" class="block font-semibold">
           รหัสยืนยันจากอีเมล
-          <input v-model.trim="code" required maxlength="6" pattern="[0-9A-Fa-f]{6}" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" class="auth-input mt-1 uppercase" />
+          <input name="code" :aria-invalid="!!fieldError.code" :aria-describedby="fieldError.code ? 'auth-code-error' : undefined" v-model.trim="code" required maxlength="6" pattern="[0-9A-Fa-f]{6}" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" class="auth-input mt-1 uppercase" />
+        <span v-if="fieldError.code" id="auth-code-error" role="alert" class="mt-1 block text-sm font-normal text-red-700">{{ fieldError.code }}</span>
         </label>
         <div v-if="recovery !== 'request'">
           <div class="flex flex-wrap items-center justify-between gap-x-2">
@@ -174,15 +194,16 @@ function submit() {
           </div>
           <div class="relative mt-1">
             <LockKeyhole class="pointer-events-none absolute left-3 top-1/2 size-[18px] -translate-y-1/2 text-slate-500" aria-hidden="true" />
-            <input id="login-password" v-model="password" :type="reveal ? 'text' : 'password'" :autocomplete="registering || recovery ? 'new-password' : 'current-password'" :minlength="registering || recovery ? 6 : undefined" required class="auth-input pl-10 pr-12" />
+            <input id="login-password" name="password" :aria-invalid="!!fieldError.password" :aria-describedby="fieldError.password ? 'auth-password-error' : undefined" v-model="password" :type="reveal ? 'text' : 'password'" :autocomplete="registering || recovery ? 'new-password' : 'current-password'" :minlength="registering || recovery ? 6 : undefined" required class="auth-input pl-10 pr-12" />
             <button type="button" class="absolute inset-y-1 right-1 grid w-10 place-items-center rounded-md text-slate-700 hover:bg-primary-50" aria-controls="login-password" :aria-label="reveal ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'" @click="reveal = !reveal">
               <EyeOff v-if="reveal" class="size-5" /><Eye v-else class="size-5" />
             </button>
-          </div>
+          </div><span v-if="fieldError.password" id="auth-password-error" role="alert" class="mt-1 block text-sm font-normal text-red-700">{{ fieldError.password }}</span>
+        
         </div>
         <button type="submit" class="btn w-full" :disabled="busy">{{ busy ? 'กำลังดำเนินการ…' : recovery === 'request' ? 'ส่งรหัสยืนยัน' : recovery === 'reset' ? 'บันทึกรหัสผ่านใหม่' : action }}</button>
       </form>
-      <ActionModal v-if="error || (!notice && !recovery && auth.sessionError)" error>{{ error || auth.sessionError }}</ActionModal>
+      <p v-if="error || (!notice && !recovery && auth.sessionError)" role="alert" class="mt-2 text-sm text-red-700">{{ error || auth.sessionError }}</p>
       <div v-if="recovery" class="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-sm">
         <button type="button" class="font-semibold text-primary-700 underline" :disabled="busy" @click="showRecovery('')">กลับไปเข้าสู่ระบบ</button>
         <button v-if="recovery === 'reset'" type="button" class="font-semibold text-primary-700 underline" :disabled="busy" @click="showRecovery('request')">เปลี่ยนอีเมลหรือขอรหัสใหม่</button>
