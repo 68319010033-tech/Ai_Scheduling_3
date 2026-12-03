@@ -334,7 +334,10 @@ onBeforeUnmount(() => {
             <span class="block">{{ lesson.room_id || '—' }}</span>
           </div>
           <span v-if="isValidEmptyCell(block)" class="grid-slot-badge grid-slot-badge-ok" aria-hidden="true">ว่าง</span>
-          <span v-else-if="blockedReasonFor(block)" class="grid-slot-badge grid-slot-badge-no" aria-hidden="true">×</span>
+          <span v-else-if="blockedReasonFor(block)" class="grid-block-reason">
+            <strong>วางไม่ได้</strong>
+            <span>{{ blockedReasonFor(block) }}</span>
+          </span>
         </td>
       </tr>
     </tbody>
@@ -363,7 +366,7 @@ onBeforeUnmount(() => {
 .grid-slot-blocked { background: #fef2f2 !important; cursor: not-allowed; }
 .grid-slot-badge { display: inline-flex; align-items: center; justify-content: center; font-size: .7rem; font-weight: 700; border-radius: 999px; padding: .05rem .4rem; margin-top: .25rem; }
 .grid-slot-badge-ok { background: #d1fae5; color: #065f46; }
-.grid-slot-badge-no { background: #fee2e2; color: #b91c1c; }
+.grid-block-reason { display: grid; gap: .15rem; padding: .35rem; color: #991b1b; font-size: .75rem; line-height: 1.35; }
 .timetable-formal { color: #111; }
 .timetable-formal th, .timetable-formal td { border-color: #555; }
 .timetable-formal thead th, .timetable-formal tbody th, .timetable-formal .grid-break { background: #fff; }

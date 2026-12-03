@@ -43,11 +43,14 @@ const corrections = computed(() => new Map(shownIssues.value.map((issue) =>
 async function applyCorrection(issue) {
   const fix = corrections.value.get(issue)
   if (!fix) return
-  const preview = fix.restored
+  const preview = fix.duplicateOf != null
+    ? `${issue.file} · ${issue.message} ระบบจะเก็บแถว ${fix.duplicateOf + 1} และลบแถว ${issue.row + 1} ที่มีข้อมูลเหมือนกันทุกช่อง`
+    : fix.restored
     ? `กู้แถว ${fix.id} จากประวัติการลบกลับเข้า ${TYPES[fix.target].file} เพื่อใช้กับทุกรายการที่อ้างถึงรหัสนี้`
     : `${issue.file} แถว ${issue.row + 1} · ${issue.column} จาก “${store.tables[issue.type].rows[issue.row][issue.column]}” เป็น “${fix.value}”`
   if (!await confirmation.value.ask(preview, 'ยืนยันการแก้ไข') || corrections.value.get(issue) !== fix) return
-  if (fix.restored) store.addRow(fix.target, fix.restored)
+  if (fix.duplicateOf != null) store.removeRow(issue.type, issue.row, 'ระบบลบแถวซ้ำตามที่ผู้ใช้ยืนยัน')
+  else if (fix.restored) store.addRow(fix.target, fix.restored)
   else store.editCell(issue.type, issue.row, issue.column, fix.value, 'ระบบแก้ตามที่ผู้ใช้ยืนยัน')
 }
 
