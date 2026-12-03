@@ -1,27 +1,56 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useDataset } from '../stores/dataset'
 import { downloadCsv, readCsvFile } from '../lib/csv'
 import { COLS, checkSchedule } from '../lib/checkSchedule'
+import { inputTables, scheduleResult } from '../lib/scheduleResult'
+import { downloadWorkbook } from '../lib/exportWorkbook'
 
 const store = useDataset()
 const rows = ref([])
 const header = ref([])
 const name = ref('')
 const on = ref({ A: false, B: false, C: false, D: false, E: false })
+const snapshot = ref(null)
+const error = ref('')
+const exporting = ref(false)
+const choiceCount = computed(() => Object.values(on.value).filter(Boolean).length)
+watch(scheduleResult, (result) => {
+  if (!result) return
+  rows.value = result.rows
+  name.value = result.name
+  header.value = COLS
+  snapshot.value = result.tables ?? null
+  on.value = Object.fromEntries(Object.keys(on.value).map((id) => [id, result.rules?.[id] === true]))
+}, { immediate: true })
 
 const headerOk = computed(() => header.value.length === COLS.length && COLS.every((c, i) => header.value[i] === c))
-const tables = computed(() => Object.fromEntries(Object.entries(store.tables).map(([k, t]) => [k, t.rows])))
-const results = computed(() => (rows.value.length && store.allFilesReady ? checkSchedule(rows.value, tables.value, on.value) : []))
+const tables = computed(() => snapshot.value ?? inputTables(store))
+const ready = computed(() => Boolean(snapshot.value) || store.ready)
+const results = computed(() => (rows.value.length && ready.value && headerOk.value ? checkSchedule(rows.value, tables.value, on.value) : []))
 const failed = computed(() => results.value.filter((r) => r.state === 'fail'))
-const canDownload = computed(() => results.value.length && !failed.value.length && headerOk.value)
+const canDownload = computed(() => results.value.length && !failed.value.length && choiceCount.value === 2)
+
+async function exportExcel() {
+  if (!canDownload.value || exporting.value) return
+  exporting.value = true
+  error.value = ''
+  try { await downloadWorkbook(rows.value, JSON.parse(JSON.stringify(tables.value))) }
+  catch (e) { error.value = `สร้างไฟล์ Excel ไม่สำเร็จ · ${e.message}` }
+  finally { exporting.value = false }
+}
 
 async function pick(e) {
   const f = e.target.files[0]
   e.target.value = ''
   if (!f) return
-  const p = await readCsvFile(f)
-  header.value = p.columns; rows.value = p.rows; name.value = f.name
+  error.value = ''
+  try {
+    const p = await readCsvFile(f)
+    if (p.parseErrors.length) throw new Error(p.parseErrors.join(' · '))
+    snapshot.value = null
+    header.value = p.columns; rows.value = p.rows; name.value = f.name
+  } catch (e) { error.value = `อ่าน CSV ไม่สำเร็จ · ${e.message}` }
 }
 </script>
 
@@ -32,13 +61,14 @@ async function pick(e) {
   <section class="card mt-4">
     <h2 class="text-lg font-semibold">เงื่อนไขพิเศษที่จับสลาก</h2>
     <div class="mt-1 flex flex-wrap gap-4">
-      <label v-for="id in ['A', 'B', 'C', 'D', 'E']" :key="id" class="flex items-center gap-2"><input v-model="on[id]" type="checkbox" class="h-4 w-4 accent-emerald-700" />{{ id }}</label>
+      <label v-for="id in ['A', 'B', 'C', 'D', 'E']" :key="id" class="flex items-center gap-2"><input v-model="on[id]" type="checkbox" :disabled="Boolean(snapshot)" class="h-4 w-4 accent-emerald-700" />{{ id }}</label>
     </div>
     <div class="mt-3 flex flex-wrap items-center gap-3">
       <label class="btn-ghost cursor-pointer">เลือกไฟล์ output.csv<input type="file" accept=".csv" class="sr-only" @change="pick" /></label>
-      <span v-if="name" class="text-sm text-slate-600">{{ name }} · {{ rows.length }} แถว (ควรเป็น {{ store.summary.periods }})</span>
+      <span v-if="name" class="text-sm text-slate-600">{{ name }} · {{ rows.length }} แถว</span>
     </div>
-    <p v-if="!store.allFilesReady" class="mt-2 text-amber-700">ต้องนำเข้าข้อมูลต้นทางครบ 7 ไฟล์ก่อน จึงจะตรวจได้</p>
+    <p v-if="!ready" class="mt-2 text-amber-700">ต้องนำเข้าข้อมูลต้นทางครบ 7 ไฟล์และแก้ข้อผิดพลาดก่อน</p>
+    <p v-if="choiceCount !== 2" class="mt-2 text-amber-700">เลือกเงื่อนไขตามที่กรรมการจับสลาก 2 ข้อก่อนส่งออก</p>
     <p v-if="name && !headerOk" class="mt-2 rounded-lg bg-red-50 px-3 py-2 text-red-700" role="alert">หัวตารางต้องเป็น {{ COLS.join(',') }} ตามลำดับเท่านั้น (ตอนนี้: {{ header.join(',') }})</p>
   </section>
 
@@ -58,6 +88,8 @@ async function pick(e) {
 
   <div class="mt-4 flex flex-wrap items-center gap-3">
     <button class="btn" :disabled="!canDownload" @click="downloadCsv('output.csv', COLS, rows)">ดาวน์โหลด output.csv</button>
-    <span v-if="results.length && !canDownload" class="text-sm text-red-700">แก้รายการที่ไม่ผ่านก่อนส่ง</span>
+    <button class="btn-ghost" :disabled="!canDownload || exporting" @click="exportExcel">{{ exporting ? 'กำลังสร้าง Excel…' : 'ดาวน์โหลด Excel' }}</button>
+    <span v-if="failed.length" class="text-sm text-red-700">แก้รายการที่ไม่ผ่านก่อนส่ง</span>
   </div>
+  <p v-if="error" class="mt-2 rounded-lg bg-red-50 px-3 py-2 text-red-700" role="alert">{{ error }}</p>
 </template>
