@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
-import { Cpu, CheckCircle2, Clock, ShieldCheck, AlertTriangle } from 'lucide-vue-next'
+import { Cpu, CheckCircle2, Clock, AlertTriangle } from 'lucide-vue-next'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { useDataset } from '../stores/dataset'
 import { useAuth } from '../stores/auth'
@@ -191,10 +191,5 @@ const LABEL = { idle: 'ยังไม่เริ่ม', importing: 'กำล
     <RouterLink v-if="status === 'succeeded'" :to="{ path: '/timetable', query: { scheduleId } }" class="btn mt-3">ดูตารางเรียน</RouterLink>
   </section>
   </div>
-  <div class="mt-4 flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4"><ShieldCheck class="size-5 shrink-0 text-primary-700" /><span class="text-sm text-primary-900">ข้อบังคับพื้นฐาน H1–H8 จะถูกใช้ในการจัดตารางทุกครั้ง</span></div>
-  <details class="card mt-4">
-    <summary class="cursor-pointer font-semibold">วิธีรันซ้ำ</summary>
-    <p class="mt-2 text-sm text-slate-600">ใช้ CSV ฉบับเดียวกันทั้ง 7 ไฟล์ เลือกเงื่อนไขคู่เดิม แล้วกดเริ่มจัดตาราง ระบบส่ง Seed {{ seed }} ทุกครั้ง หากต้องการเปรียบเทียบผล ให้ใช้ตัวจัดตารางเวอร์ชันและค่าเวลาจำกัดเดียวกัน</p>
-  </details>
   </div>
 </template>
