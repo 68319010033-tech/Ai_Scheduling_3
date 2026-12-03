@@ -55,20 +55,20 @@ export const useDataset = defineStore('dataset', () => {
     })
   }
 
-  function editCell(type, i, col, value) {
+  function editCell(type, i, col, value, reason = 'ผู้แข่งขันแก้ไขในหน้าตรวจสอบข้อมูล') {
     const row = tables.value[type]?.rows[i]
     if (!row || row[col] === value) return
-    recordChange({ kind: 'edit', type, i, col, old: row[col] }, col, row[col], value, 'ผู้แข่งขันแก้ไขในหน้าตรวจสอบข้อมูล')
+    recordChange({ kind: 'edit', type, i, col, old: row[col] }, col, row[col], value, reason)
     row[col] = value
   }
 
-  function addRow(type) {
+  function addRow(type, restored) {
     const table = tables.value[type]
     if (!table) return
     const i = table.rows.length
-    const row = Object.fromEntries(table.columns.map((column) => [column, '']))
+    const row = Object.fromEntries(table.columns.map((column) => [column, restored?.[column] ?? '']))
     table.rows.push(row)
-    recordChange({ kind: 'add', type, i }, '*', '', JSON.stringify(row), 'ผู้แข่งขันเพิ่มแถวในหน้าตรวจสอบข้อมูล')
+    recordChange({ kind: 'add', type, i }, '*', '', JSON.stringify(row), restored ? 'ระบบกู้แถวที่ถูกลบตามที่ผู้ใช้ยืนยัน' : 'ผู้แข่งขันเพิ่มแถวในหน้าตรวจสอบข้อมูล')
     return i
   }
 
