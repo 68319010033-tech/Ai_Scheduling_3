@@ -308,7 +308,7 @@ onBeforeUnmount(() => {
             @keydown.space.prevent="onLessonClick(lesson, block)"
           >
             <strong>{{ lesson.subject_id }}</strong>
-            <span v-if="!formal" class="block">{{ names[lesson.subject_id] }}</span>
+            <span v-if="names[lesson.subject_id]" class="block">{{ names[lesson.subject_id] }}</span>
             <span v-if="mode !== 'group'" class="block">{{ lesson.group_id }}</span>
             <span class="block">{{ teachers[lesson.teacher_id] || '—' }}</span>
           </div>
