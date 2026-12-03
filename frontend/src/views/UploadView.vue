@@ -47,7 +47,7 @@ function windowConfirmClear() {
 
 <template>
   <div class="workspace">
-  <WorkflowHeader :step="1" title="นำเข้าข้อมูล" description="เพิ่มไฟล์ CSV ทั้ง 7 ประเภท ระบบจะตรวจหาประเภทไฟล์จากหัวตารางโดยอัตโนมัติ" />
+  <WorkflowHeader title="นำเข้าข้อมูล" description="เพิ่มไฟล์ CSV ทั้ง 7 ประเภท ระบบจะตรวจหาประเภทไฟล์จากหัวตารางโดยอัตโนมัติ" />
   <section class="card">
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div><h2 class="text-lg font-bold">ชุดข้อมูลของคุณ</h2><p class="text-sm text-slate-500">เลือกไฟล์หลายรายการได้พร้อมกัน</p></div>

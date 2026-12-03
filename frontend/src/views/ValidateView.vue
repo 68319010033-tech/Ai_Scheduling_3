@@ -97,7 +97,7 @@ const LOG_COLS = ['file', 'row_or_id', 'field', 'original_value', 'corrected_val
 
 <template>
   <div class="workspace">
-  <WorkflowHeader :step="2" title="ตรวจสอบข้อมูล" description="ตรวจความถูกต้องของรหัสอ้างอิง สิทธิ์การสอน ความจุห้อง และจำนวนคาบก่อนจัดตาราง" />
+  <WorkflowHeader title="ตรวจสอบข้อมูล" description="ตรวจความถูกต้องของรหัสอ้างอิง สิทธิ์การสอน ความจุห้อง และจำนวนคาบก่อนจัดตาราง" />
   <div class="flex flex-wrap items-center gap-4 rounded-2xl border p-5" :class="store.ready ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'" aria-live="polite">
     <span class="icon-tile !bg-white" :class="store.ready ? '!text-primary-700' : '!text-amber-700'"><CheckCircle2 v-if="store.ready" class="size-6" /><AlertTriangle v-else class="size-6" /></span>
     <div class="min-w-0 flex-1"><h2 class="font-bold" :class="store.ready ? '' : '!text-amber-900'">{{ store.ready ? 'ข้อมูลผ่านการตรวจสอบแล้ว' : 'ข้อมูลยังไม่พร้อมจัดตาราง' }}</h2><p class="text-sm text-slate-600">{{ store.ready ? 'สามารถไปกำหนดเงื่อนไขและเริ่มจัดตารางได้เลย' : 'นำเข้าไฟล์ให้ครบและแก้รายการที่มีข้อผิดพลาดด้านล่าง' }}</p></div>
