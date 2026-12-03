@@ -685,7 +685,7 @@ onBeforeUnmount(() => destinationsController?.abort())
   <section v-if="loading || error || scheduleStorageError" class="card flex flex-wrap items-center gap-3">
     <span v-if="loading" role="status">กำลังโหลดตาราง…</span>
 
-    <p v-if="error" class="w-full rounded-lg bg-red-50 px-3 py-2 text-red-700" role="alert">{{ error }}</p>
+    <ActionModal v-if="error" error>{{ error }}</ActionModal>
     <p v-if="scheduleStorageError" class="w-full text-sm text-amber-700" role="status">เบราว์เซอร์เก็บผลตารางไม่ได้ กรุณาส่งออกไฟล์ก่อนรีเฟรช</p>
   </section>
   <section v-if="!rows.length && !loading" class="empty-state">
@@ -799,9 +799,9 @@ onBeforeUnmount(() => destinationsController?.abort())
       <span>{{ blockedMessage }}</span>
       <button type="button" class="rounded p-0.5 hover:bg-amber-100" aria-label="ปิดข้อความ" @click="blockedMessage = ''"><X class="h-4 w-4" /></button>
     </p>
-    <p v-if="editError" class="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">{{ editError }}</p>
+    <ActionModal v-if="editError" error>{{ editError }}</ActionModal>
     </section>
-    <p v-if="imageError" class="mt-2 text-sm text-red-700" role="alert">{{ imageError }}</p>
+    <ActionModal v-if="imageError" error>{{ imageError }}</ActionModal>
 
     <div v-if="selected && slots.length" ref="grid" class="mt-4 overflow-auto rounded-2xl border border-slate-200 bg-white">
       <TimetableGrid
@@ -915,7 +915,7 @@ onBeforeUnmount(() => destinationsController?.abort())
 
       </div>
 
-      <p v-if="detailError" class="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">{{ detailError }}</p>
+      <ActionModal v-if="detailError" error>{{ detailError }}</ActionModal>
     </div>
   </dialog>
   </div>

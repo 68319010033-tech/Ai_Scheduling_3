@@ -1,4 +1,6 @@
 <script setup>
+import { useTemplateRef } from 'vue'
+const confirmation = useTemplateRef('confirmation')
 import { computed, nextTick, ref, watch } from 'vue'
 import { AlertTriangle, CheckCircle2, Download, Plus, Trash2, Undo2, XCircle } from 'lucide-vue-next'
 import { useDataset } from '../stores/dataset'
@@ -84,9 +86,9 @@ function addRow() {
   if (row != null) return focusCell(type, row, store.tables[type].columns[0])
 }
 
-function deleteRow(index) {
+async function deleteRow(index) {
   const type = tab.value
-  if (window.confirm(`ลบแถว ${index + 1} จาก ${TYPES[type].file} หรือไม่`)) store.removeRow(type, index)
+  if (await confirmation.value.ask(`ลบแถว ${index + 1} จาก ${TYPES[type].file} หรือไม่`, 'ลบแถว')) store.removeRow(type, index)
 }
 
 const cellClass = (i, c) => {
@@ -97,6 +99,7 @@ const LOG_COLS = ['file', 'row_or_id', 'field', 'original_value', 'corrected_val
 </script>
 
 <template>
+  <ActionModal ref="confirmation" />
   <div class="workspace">
   <WorkflowHeader title="ตรวจสอบข้อมูล" description="ตรวจความถูกต้องของรหัสอ้างอิง สิทธิ์การสอน ความจุห้อง และจำนวนคาบก่อนจัดตาราง" />
   <div class="flex flex-wrap items-center gap-4 rounded-2xl border p-5" :class="store.ready ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'" aria-live="polite">
@@ -156,7 +159,7 @@ const LOG_COLS = ['file', 'row_or_id', 'field', 'original_value', 'corrected_val
       <button class="btn-ghost" :disabled="!store.log.length" @click="downloadCsv('CLEANSING_LOG.csv', LOG_COLS, store.log)"><Download class="h-4 w-4" />บันทึกการแก้ไข ({{ store.log.length }})</button>
       <button class="btn-ghost" :disabled="!store.ready || exporting" @click="exportCleaned"><Download class="h-4 w-4" />{{ exporting ? 'กำลังบีบอัด…' : 'ดาวน์โหลด CSV ฉบับแก้ไข 7 ไฟล์ (ZIP)' }}</button>
     </div>
-    <p v-if="exportError" class="mt-2 text-sm text-red-700" role="alert">{{ exportError }}</p>
+    <ActionModal v-if="exportError" error>{{ exportError }}</ActionModal>
 
     <p v-if="!table" class="mt-3 text-amber-700">ยังไม่ได้นำเข้า {{ TYPES[tab].file }}</p>
     <div v-else class="mt-3 overflow-auto rounded-lg border border-slate-200">
@@ -193,6 +196,6 @@ const LOG_COLS = ['file', 'row_or_id', 'field', 'original_value', 'corrected_val
     <RouterLink v-if="store.ready" to="/generate" class="btn">ไปจัดตาราง</RouterLink>
     <button v-else class="btn" disabled>ไปจัดตาราง</button>
   </div>
-  <p v-if="store.saveError" class="mt-2 text-sm text-amber-700" role="alert">บันทึกร่างไม่สำเร็จ กรุณาดาวน์โหลดข้อมูลก่อนรีเฟรช</p>
+  <ActionModal v-if="store.saveError" error>บันทึกร่างไม่สำเร็จ กรุณาดาวน์โหลดข้อมูลก่อนรีเฟรช</ActionModal>
   </div>
 </template>

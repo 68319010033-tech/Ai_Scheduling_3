@@ -60,7 +60,7 @@ function restore() {
       </label>
     </div>
     <p v-if="pending || notice" role="status" class="mt-2 text-sm text-primary-900">{{ pending ? 'กำลังตรวจไฟล์สำรอง…' : notice }}</p>
-    <p v-if="error" role="alert" class="mt-2 text-sm text-red-700">{{ error }}</p>
+    <ActionModal v-if="error" error>{{ error }}</ActionModal>
     <div v-if="candidate" class="mt-4 border-t border-slate-200 pt-3">
       <p class="break-words font-semibold">{{ candidate.filename }}</p>
       <p class="mt-1 text-sm text-slate-600">กู้คืนแล้วจะแทนที่ {{ [candidate.draft && 'ร่างข้อมูล', candidate.schedule && 'ตารางที่เปิดอยู่'].filter(Boolean).join('และ') }}</p>

@@ -1,5 +1,7 @@
 <script setup>
-import { ref } from 'vue'
+import { useTemplateRef } from 'vue'
+const confirmation = useTemplateRef('confirmation')
+import { computed, ref } from 'vue'
 import { CheckCircle2, Circle, Download, Trash2, UploadCloud } from 'lucide-vue-next'
 import { useDataset } from '../stores/dataset'
 import { TYPES, TYPE_KEYS, detectType } from '../lib/schema'
@@ -10,6 +12,7 @@ const store = useDataset()
 const dragging = ref(false)
 const busy = ref(false)
 const messages = ref([]) // { ok, text }
+const uploadErrors = computed(() => messages.value.filter((message) => !message.ok))
 
 async function handleFiles(fileList) {
   if (busy.value || !fileList.length) return
@@ -40,12 +43,13 @@ async function handleFiles(fileList) {
 function onDrop(e) { dragging.value = false; handleFiles([...e.dataTransfer.files]) }
 function onPick(e) { handleFiles([...e.target.files]); e.target.value = '' }
 const template = (k) => downloadCsv(TYPES[k].file, TYPES[k].columns, [])
-function windowConfirmClear() {
-  if (window.confirm('ล้างไฟล์ข้อมูลและประวัติการแก้ไขทั้งหมดหรือไม่?')) store.clearAll()
+async function windowConfirmClear() {
+  if (await confirmation.value.ask('ล้างไฟล์ข้อมูลและประวัติการแก้ไขทั้งหมดหรือไม่?', 'ล้างข้อมูล')) store.clearAll()
 }
 </script>
 
 <template>
+  <ActionModal ref="confirmation" />
   <div class="workspace">
   <WorkflowHeader title="นำเข้าข้อมูล" description="เพิ่มไฟล์ CSV ทั้ง 7 ประเภท ระบบจะตรวจหาประเภทไฟล์จากหัวตารางโดยอัตโนมัติ" />
   <section class="card">
@@ -67,8 +71,11 @@ function windowConfirmClear() {
     <input type="file" accept=".csv" multiple class="sr-only" :disabled="busy" @change="onPick" />
   </label>
 
-  <ul v-if="messages.length" class="mt-3 space-y-1" aria-live="polite">
-    <li v-for="(m, i) in messages" :key="i" class="rounded-lg px-3 py-2 text-sm" :class="m.ok ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-700'" :role="m.ok ? undefined : 'alert'">{{ m.text }}</li>
+  <ActionModal v-if="uploadErrors.length" error>
+    <ul class="max-h-64 space-y-2 overflow-auto"><li v-for="(message, index) in uploadErrors" :key="index">{{ message.text }}</li></ul>
+  </ActionModal>
+  <ul class="mt-3 space-y-1" aria-live="polite">
+    <li v-for="(message, index) in messages.filter(item => item.ok)" :key="index" class="rounded-lg bg-green-50 px-3 py-2 text-sm text-green-800">{{ message.text }}</li>
   </ul>
   </section>
 
@@ -100,6 +107,6 @@ function windowConfirmClear() {
       <button v-else class="btn" disabled>ไปตรวจสอบข้อมูล</button>
     </div>
   </div>
-  <p v-if="store.saveError" class="mt-2 text-sm text-amber-700" role="alert">บันทึกร่างลงเครื่องไม่สำเร็จ ข้อมูลจะหายเมื่อรีเฟรชหน้า</p>
+  <ActionModal v-if="store.saveError" error>บันทึกร่างลงเครื่องไม่สำเร็จ ข้อมูลจะหายเมื่อรีเฟรชหน้า</ActionModal>
   </div>
 </template>

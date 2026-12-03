@@ -182,7 +182,7 @@ function submit() {
         </div>
         <button type="submit" class="btn w-full" :disabled="busy">{{ busy ? 'กำลังดำเนินการ…' : recovery === 'request' ? 'ส่งรหัสยืนยัน' : recovery === 'reset' ? 'บันทึกรหัสผ่านใหม่' : action }}</button>
       </form>
-      <p v-if="error || (!notice && !recovery && auth.sessionError)" class="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert">{{ error || auth.sessionError }}</p>
+      <ActionModal v-if="error || (!notice && !recovery && auth.sessionError)" error>{{ error || auth.sessionError }}</ActionModal>
       <div v-if="recovery" class="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-sm">
         <button type="button" class="font-semibold text-primary-700 underline" :disabled="busy" @click="showRecovery('')">กลับไปเข้าสู่ระบบ</button>
         <button v-if="recovery === 'reset'" type="button" class="font-semibold text-primary-700 underline" :disabled="busy" @click="showRecovery('request')">เปลี่ยนอีเมลหรือขอรหัสใหม่</button>
