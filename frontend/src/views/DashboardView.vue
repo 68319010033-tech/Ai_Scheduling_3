@@ -1,4 +1,5 @@
 <script setup>
+import WorkspaceBackup from '../components/WorkspaceBackup.vue'
 import { computed } from 'vue'
 import { CheckCircle2, Circle, ArrowRight, CalendarDays, FileText, ShieldCheck, Cpu, Download, UploadCloud } from 'lucide-vue-next'
 import { useDataset } from '../stores/dataset'
@@ -77,5 +78,6 @@ const stepStatus = (index) => {
         </RouterLink>
       </section>
     </div>
+    <WorkspaceBackup />
   </div>
 </template>
