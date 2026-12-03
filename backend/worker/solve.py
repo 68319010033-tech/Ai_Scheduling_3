@@ -1,4 +1,5 @@
 import json
+import math
 import random
 import sys
 import threading
@@ -922,12 +923,49 @@ def _build_explainable_notices(
     return notices, soft_metrics
 
 
-def _build_warm_start_hints(*, events, teachers, rooms, timeline, rule_b, seed):
+def _compute_teacher_load_bound(events):
+    """Solve tiny teacher-assignment relaxation (<50ms) for a provably sound lower bound on max_teacher_load."""
+    if not events:
+        return 0, {}
+    m = cp_model.CpModel()
+    t_terms = defaultdict(list)
+    ev_bvars = {}
+    for ev in events:
+        bvars = []
+        for tid in ev['teachers']:
+            b = m.NewBoolVar('tb')
+            bvars.append((tid, b))
+            t_terms[tid].append((b, ev['length']))
+        m.AddExactlyOne([b for _, b in bvars])
+        ev_bvars[ev['event_id']] = bvars
+    cap = max((sum(w for _, w in ts) for ts in t_terms.values()), default=0)
+    mx = m.NewIntVar(0, cap, 'mx_lb')
+    for ts in t_terms.values():
+        m.Add(sum(b * w for b, w in ts) <= mx)
+    m.Minimize(mx)
+    s = cp_model.CpSolver()
+    s.parameters.max_time_in_seconds = 0.25
+    s.parameters.num_search_workers = 1
+    st = s.Solve(m)
+    if st not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        return 0, {}
+    lb = int(math.ceil(s.BestObjectiveBound() - 1e-6))
+    preferred = {}
+    for eid, bvars in ev_bvars.items():
+        for tid, b in bvars:
+            if s.Value(b) == 1:
+                preferred[eid] = tid
+                break
+    return max(0, lb), preferred
+
+
+def _build_warm_start_hints(*, events, teachers, rooms, timeline, rule_b, seed, preferred_teachers=None):
     """Fast O(E) load-balanced constructive hint for CP-SAT warm-start (massive speedup on 0.1 vCPU cloud hosts)."""
     slot_by_pos = timeline['slot_by_pos']
     pos_by_day_period = timeline['pos_by_day_period']
     tue_p8 = pos_by_day_period.get(('Tue', 8))
     prefer_p10 = timeline['max_period'] > 10
+    preferred_teachers = preferred_teachers or {}
 
     non_lunch_per_day = defaultdict(int)
     for meta in slot_by_pos.values():
@@ -968,11 +1006,15 @@ def _build_warm_start_hints(*, events, teachers, rooms, timeline, rule_b, seed):
             rng.shuffle(starts)
             if prefer_p10:
                 starts.sort(
-                    key=lambda pos: sum(
-                        1 for k in range(ev['length']) if slot_by_pos[pos + k]['period'] > 10
+                    key=lambda pos: max(
+                        0, slot_by_pos[pos + ev['length'] - 1]['period'] - 10
                     )
                 )
-            c_teachers = sorted(ev['teachers'], key=lambda t: (t_load[t], t))
+            pref_t = preferred_teachers.get(ev['event_id'])
+            c_teachers = sorted(
+                ev['teachers'],
+                key=lambda t: (0 if t == pref_t else 1, t_load[t], t),
+            )
             c_rooms = sorted(ev['rooms'], key=lambda r: (rooms[r]['capacity'], r))
 
             for pos in starts:
@@ -1005,8 +1047,7 @@ def _build_warm_start_hints(*, events, teachers, rooms, timeline, rule_b, seed):
                     g_busy.add((ev['group_id'], p))
                     t_busy.add((chosen_t, p))
                     r_busy.add((chosen_r, p))
-                    if slot_by_pos[p]['period'] > 10:
-                        after_10_total += 1
+                after_10_total += max(0, slot_by_pos[pos + ev['length'] - 1]['period'] - 10)
                 t_load[chosen_t] += ev['length']
                 g_day_load[(ev['group_id'], day)] += ev['length']
                 hints[ev['event_id']] = (pos, chosen_t, chosen_r)
@@ -1053,6 +1094,10 @@ def _solve_cp_model(
     pos_by_day_period = timeline['pos_by_day_period']
     max_dataset_period = timeline['max_period']
 
+    teacher_lb, preferred_teachers = (
+        _compute_teacher_load_bound(events) if balance_teachers else (0, {})
+    )
+
     hints = (
         _build_warm_start_hints(
             events=events,
@@ -1061,6 +1106,7 @@ def _solve_cp_model(
             timeline=timeline,
             rule_b=rule_b,
             seed=seed,
+            preferred_teachers=preferred_teachers,
         )
         if use_warm_start and rooms
         else {}
@@ -1077,6 +1123,8 @@ def _solve_cp_model(
     reg_events = defaultdict(list)
     day_load_terms = defaultdict(list)
     teacher_load_terms = defaultdict(list)
+    group_p10_vars = defaultdict(list)
+    group_demand = defaultdict(int)
     soft_terms = []
 
     non_lunch_per_day = defaultdict(int)
@@ -1102,6 +1150,7 @@ def _solve_cp_model(
 
         g_iv = model.NewFixedSizeIntervalVar(s_var, L, f'g_iv_{eid}')
         group_intervals[gid].append(g_iv)
+        group_demand[gid] += L
 
         if need_daily_cap or penalize_after_10:
             ev_day_bools = []
@@ -1113,6 +1162,7 @@ def _solve_cp_model(
                     h_d_lo = hint_day_idx * timeline['stride']
                     h_end = (hint[0] - h_d_lo) + L
                     model.AddHint(p10, max(0, h_end - 10))
+                group_p10_vars[gid].append(p10)
                 soft_terms.append(p10 * 100)
             for d_idx, day_name in enumerate(timeline['days']):
                 d_lo = d_idx * timeline['stride']
@@ -1173,9 +1223,18 @@ def _solve_cp_model(
         for terms in day_load_terms.values():
             model.Add(sum(var * weight for var, weight in terms) <= 10)
 
+    if penalize_after_10 and group_p10_vars:
+        p10_slot_cap = sum(
+            1 for meta in slot_by_pos.values() if meta['period'] != 5 and meta['period'] <= 10
+        )
+        for gid, p_vars in group_p10_vars.items():
+            min_after10 = max(0, group_demand[gid] - p10_slot_cap)
+            if min_after10 > 0:
+                model.Add(sum(p_vars) >= min_after10)
+
     if balance_teachers and teacher_load_terms:
         max_t_cap = max(sum(w for _, w in terms) for terms in teacher_load_terms.values())
-        max_teacher_load = model.NewIntVar(0, max_t_cap, 'soft_max_teacher_load')
+        max_teacher_load = model.NewIntVar(min(teacher_lb, max_t_cap), max_t_cap, 'soft_max_teacher_load')
         for terms in teacher_load_terms.values():
             model.Add(sum(var * weight for var, weight in terms) <= max_teacher_load)
         if complete_hint:
@@ -1289,7 +1348,7 @@ def solve_schedule(payload):
     # Enforce >= 4 CP-SAT search workers so OR-Tools enables its fj_restart / no_lp portfolio
     # even on single-vCPU cloud hosts (avoids >60s single-worker stalls on A+B).
     num_workers = max(4, parse_int(options.get('workers', 4), 4))
-    polish_sec = float(options.get('polishSec', 0.35))
+    polish_sec = float(options.get('polishSec', 2.0))
 
     teachers_raw = tables.get('teacher', {}).get('rows', [])
     rooms_raw = tables.get('room', {}).get('rows', [])
