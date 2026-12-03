@@ -7,13 +7,12 @@ import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { useDataset } from '../stores/dataset'
 import { downloadBlob, downloadCsv } from '../lib/csv'
 import { COLS, checkSchedule } from '../lib/checkSchedule'
-import { inputTables, saveScheduleResult, scheduleResult, scheduleStorageError } from '../lib/scheduleResult'
+import { inputTables, scheduleResult, scheduleStorageError } from '../lib/scheduleResult'
 import { downloadWorkbook } from '../lib/exportWorkbook'
 import { lang, ruleTitle, tr } from '../lib/preferences'
 
 const store = useDataset()
 const rows = ref([])
-const name = ref('')
 const on = ref({ A: false, B: false, C: false, D: false, E: false })
 const snapshot = ref(null)
 const serverReport = ref(null)
@@ -25,7 +24,6 @@ const choiceCount = computed(() => Object.values(on.value).filter(Boolean).lengt
 watch(scheduleResult, (result) => {
   if (!result) return
   rows.value = result.rows
-  name.value = result.name
   snapshot.value = result.tables ?? null
   serverReport.value = result.validation ?? null
   serverTables.value = result.displayTables ?? null
@@ -86,13 +84,6 @@ async function exportExcel() {
   finally { exporting.value = false }
 }
 
-function chooseRule(id, enabled) {
-  on.value[id] = enabled
-  const result = scheduleResult.value
-  if (result && !lockedRules.value) {
-    saveScheduleResult({ ...result, rules: { ...on.value } })
-  }
-}
 </script>
 
 <template>
@@ -102,22 +93,8 @@ function chooseRule(id, enabled) {
     :description="tr('ตรวจสอบความถูกต้องของตารางกับข้อมูลต้นทางก่อนดาวน์โหลดไฟล์สำหรับส่งงาน', 'Verify the timetable against source rules before downloading submission files.')"
   />
 
-  <section v-if="rows.length" class="card mt-4">
-    <div class="flex items-center justify-between gap-2">
-      <h2 class="text-lg font-bold">{{ tr('เงื่อนไขพิเศษที่จับสลาก', 'Selected Special Conditions') }}</h2>
-      <span class="status-chip bg-primary-50 text-primary-700">{{ choiceCount }}/2 {{ tr('ข้อ', 'selected') }}</span>
-    </div>
-    <div class="mt-1 flex flex-wrap gap-4">
-      <label v-for="id in ['A', 'B', 'C', 'D', 'E']" :key="id" class="flex items-center gap-2 rounded-xl border px-4 py-2" :class="on[id] ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200'"><input :checked="on[id]" type="checkbox" :disabled="lockedRules" class="h-4 w-4 accent-emerald-700" @change="chooseRule(id, $event.target.checked)" />{{ id }}</label>
-    </div>
-    <div class="mt-3 flex flex-wrap items-center gap-3">
-      <span v-if="name" class="text-sm text-slate-600">{{ name }} · {{ rows.length }} {{ tr('แถว', 'rows') }}</span>
-    </div>
-    <p v-if="!ready" class="mt-2 text-amber-700">{{ lockedRules ? tr('เซิร์ฟเวอร์ยังไม่ได้ส่งผลการตรวจตาราง', 'Server validation report is unavailable for this schedule') : tr('ต้องนำเข้าข้อมูลต้นทางครบ 7 ไฟล์และแก้ข้อผิดพลาดก่อน', 'Upload all 7 input files with zero errors first') }}</p>
-    <p v-if="choiceCount !== 2" class="mt-2 text-amber-700">{{ lockedRules ? tr('ตารางนี้จัดด้วยเงื่อนไขพิเศษไม่ครบ 2 ข้อตามโจทย์', 'This schedule was not generated with 2 special conditions') : tr('เลือกเงื่อนไขตามที่กรรมการจับสลาก 2 ข้อก่อนส่งออก', 'Select the 2 competition conditions before exporting') }}</p>
-  </section>
-
   <section v-if="results.length" class="card mt-4" aria-live="polite">
+    <p v-if="choiceCount !== 2" class="text-amber-700">{{ tr('กลับไปหน้าจัดตารางและเลือกเงื่อนไข 2 ข้อก่อนส่งออก', 'Generate a timetable with two selected conditions before exporting.') }}</p>
     <div class="flex flex-wrap items-center justify-between gap-2">
       <h2 class="text-lg font-bold">{{ tr('ผลการตรวจ', 'Validation Report') }}</h2>
       <span class="status-chip" :class="canDownload ? 'bg-emerald-50 text-primary-700' : 'bg-amber-50 text-amber-800'">{{ canDownload ? tr('พร้อมส่งออก', 'Ready to Export') : tr('ยังไม่พร้อมส่งออก', 'Not Ready') }}</span>
@@ -143,7 +120,7 @@ function chooseRule(id, enabled) {
   <section v-else class="empty-state">
     <FileCheck class="mx-auto size-10 text-slate-300" />
     <h2 class="mt-3 text-lg font-bold">{{ tr('ยังไม่มีผลการตรวจ', 'No Validation Result Yet') }}</h2>
-    <p class="mt-2 text-sm text-slate-500">{{ rows.length ? tr('ตรวจความพร้อมของข้อมูลต้นทางด้านบน', 'Check dataset readiness above') : tr('จัดตารางหรือเปิดตารางที่บันทึกไว้ก่อนส่งออก', 'Generate or open a saved timetable before exporting.') }}</p>
+    <p class="mt-2 text-sm text-slate-500">{{ rows.length ? tr('ตรวจความพร้อมของชุดข้อมูลและผลการตรวจตาราง', 'Check the dataset and schedule validation report') : tr('จัดตารางหรือเปิดตารางที่บันทึกไว้ก่อนส่งออก', 'Generate or open a saved timetable before exporting.') }}</p>
     <RouterLink v-if="!rows.length" to="/timetable" class="btn mt-4">{{ tr('ไปหน้าตารางเรียน', 'Go to Timetable') }}</RouterLink>
   </section>
 
