@@ -5,7 +5,6 @@ import { useDataset } from '../stores/dataset'
 import { TYPES, TYPE_KEYS } from '../lib/schema'
 import { scheduleResult } from '../lib/scheduleResult'
 import { tr, typeLabel } from '../lib/preferences'
-import PreferenceControls from '../components/PreferenceControls.vue'
 
 const store = useDataset()
 const next = computed(() => {
@@ -54,7 +53,6 @@ const stepStatus = (index) => {
         <h1 class="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">{{ tr('ภาพรวมการจัดตารางเรียน', 'Timetable Scheduling Overview') }}</h1>
         <p class="mt-2 text-slate-600">{{ tr('จัดการข้อมูลและติดตามความคืบหน้าของตารางเรียนในที่เดียว', 'Manage input datasets and track timetable progress in one place') }}</p>
       </div>
-      <PreferenceControls variant="surface" />
     </div>
     <section class="relative mt-6 overflow-hidden rounded-3xl bg-gradient-to-br from-emerald-950 via-emerald-900 to-teal-700 p-6 text-white sm:p-9">
       <CalendarDays aria-hidden="true" class="pointer-events-none absolute -right-8 -top-12 size-64 rotate-12 text-white/10" />
