@@ -40,18 +40,12 @@ export async function createWorkbook(rows, tables) {
       sheet.mergeCells(line.number, 2, line.number, 4)
       line.height = 30
     }
-    sheet.addRow(['รวมคาบเรียน', '', '', '', '', '', '', lessons.length])
+    const total = sheet.addRow(['รวมคาบเรียน', '', '', '', '', '', '', lessons.length])
     sheet.addRow([])
     const gridHeader = sheet.addRow(['วัน / คาบ', ...periods.map((period) => `คาบ ${period}`)])
     for (const [day, title] of days) {
-      const daySlots = new Map(tables.timeslot.filter((slot) => slot.day === day).map((slot) => [Number(slot.period), slot]))
-      if (!daySlots.size) continue
-      const times = sheet.addRow([title, ...periods.map((period) => {
-        const slot = daySlots.get(period)
-        return slot ? `${slot.start}–${slot.end}` : ''
-      })])
-      times.height = 20
-      const line = sheet.addRow([''])
+      if (!tables.timeslot.some((slot) => slot.day === day)) continue
+      const line = sheet.addRow([title])
       line.height = 80
       for (let i = 0; i < periods.length; i++) {
         const period = periods[i]
@@ -79,9 +73,8 @@ export async function createWorkbook(rows, tables) {
         const cell = line.getCell(col)
         cell.font = { name: 'Sarabun', size: index === 1 ? 16 : 11, bold: heading }
         cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
-        if (heading) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE5E7EB' } }
-        if (index >= gridHeader.number || index === summary.number) {
-          const edge = { style: 'thin', color: { argb: 'FF9CA3AF' } }
+        if (index >= gridHeader.number || (index >= summary.number && index <= total.number)) {
+          const edge = { style: 'thin', color: { argb: 'FF000000' } }
           cell.border = { top: edge, bottom: edge, left: edge, right: edge }
         }
       }
