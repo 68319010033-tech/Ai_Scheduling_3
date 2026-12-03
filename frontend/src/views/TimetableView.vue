@@ -2,12 +2,12 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeftRight, CalendarDays, Merge, Move, Split, Undo2, UploadCloud, X } from 'lucide-vue-next'
+import { ArrowLeftRight, CalendarDays, Merge, Move, Split, Undo2, X } from 'lucide-vue-next'
 import TimetableGrid from '../components/TimetableGrid.vue'
 import TimetablePrint from '../components/TimetablePrint.vue'
 import { useDataset } from '../stores/dataset'
-import { downloadBlob, readCsvFile } from '../lib/csv'
-import { COLS } from '../lib/checkSchedule'
+import { downloadBlob } from '../lib/csv'
+import SavedSchedules from '../components/SavedSchedules.vue'
 import {
   editSchedule,
   fetchAvailableSlots,
@@ -699,31 +699,6 @@ async function saveImage() {
   }
 }
 
-async function pickFile(e) {
-  const f = e.target.files[0]
-  e.target.value = ''
-  if (!f) return
-  try {
-    const p = await readCsvFile(f)
-    if (p.parseErrors.length) throw new Error(p.parseErrors.join(' · '))
-    if (p.columns.length !== COLS.length || COLS.some((key, index) => p.columns[index] !== key)) {
-      throw new Error(`หัวตารางต้องเรียงตาม ${COLS.join(', ')}`)
-    }
-    if (!p.rows.length) throw new Error('ไฟล์ไม่มีคาบเรียน')
-    error.value = ''
-    clearSelection()
-    editMode.value = false
-    editNotice.value = ''
-    editError.value = ''
-    saveScheduleResult({ rows: p.rows, name: f.name, tables: store.ready ? JSON.parse(JSON.stringify(inputTables(store))) : null })
-    if ('scheduleId' in route.query) {
-      const nextQuery = { ...route.query }
-      delete nextQuery.scheduleId
-      await router.replace({ query: nextQuery })
-    }
-  } catch (e) { error.value = `อ่าน CSV ไม่สำเร็จ · ${e.message}` }
-}
-
 // ซิงก์ scheduleId ใน URL เพื่อรีเฟรชแล้วกลับมาตารางเดิมได้เสมอ
 watch(scheduleId, (id) => {
   if (id && !route.query.scheduleId) {
@@ -756,25 +731,21 @@ onBeforeUnmount(() => destinationsController?.abort())
   <div class="workspace">
   <WorkflowHeader title="ตารางเรียน" description="สำรวจผลลัพธ์ตามกลุ่มเรียน ครู หรือห้อง พร้อมส่งออกตารางสำหรับใช้งานจริง" />
 
-  <section class="card flex flex-wrap items-center gap-3">
+  <SavedSchedules />
+  <section v-if="loading || rows.length || error || scheduleStorageError" class="card flex flex-wrap items-center gap-3">
     <span class="icon-tile"><CalendarDays class="size-5" /></span>
-    <label class="btn-ghost cursor-pointer">
-      <UploadCloud class="size-4" /> โหลด output.csv จากเครื่อง
-      <input type="file" accept=".csv" class="sr-only" :disabled="loading" @change="pickFile" />
-    </label>
     <span v-if="loading" role="status">กำลังโหลดตาราง…</span>
     <span v-else-if="rows.length" class="text-sm text-slate-600">
       {{ sourceName }} · {{ rows.length }} คาบตามกลุ่มเรียน
       <span v-if="!canEdit" class="text-slate-500">(อ่านอย่างเดียว · สร้างตารางจากหน้าจัดตารางเพื่อลากย้ายคาบ)</span>
     </span>
-    <span v-else class="text-sm text-slate-500">ยังไม่มีตาราง</span>
     <p v-if="error" class="w-full rounded-lg bg-red-50 px-3 py-2 text-red-700" role="alert">{{ error }}</p>
     <p v-if="scheduleStorageError" class="w-full text-sm text-amber-700" role="status">เบราว์เซอร์เก็บผลตารางไม่ได้ กรุณาส่งออกไฟล์ก่อนรีเฟรช</p>
   </section>
   <section v-if="!rows.length && !loading" class="empty-state">
     <span class="icon-tile !size-16"><CalendarDays class="size-8" /></span>
     <h2 class="mt-4 text-xl font-bold">ยังไม่มีผลตารางเรียน</h2>
-    <p class="mx-auto mt-2 max-w-md text-sm text-slate-500">เริ่มจัดตารางจากชุดข้อมูลที่ผ่านการตรวจสอบ หรือโหลดไฟล์ output.csv ที่มีอยู่แล้ว</p>
+    <p class="mx-auto mt-2 max-w-md text-sm text-slate-500">เริ่มจัดตารางจากชุดข้อมูลที่ผ่านการตรวจสอบ หรือเปิดตารางที่บันทึกไว้ด้านบน</p>
     <RouterLink to="/generate" class="btn mt-5">ไปจัดตาราง</RouterLink>
   </section>
 

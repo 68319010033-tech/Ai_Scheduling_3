@@ -6,6 +6,7 @@ import { TYPES, TYPE_KEYS } from '../lib/schema'
 import { downloadBlob, downloadCsv } from '../lib/csv'
 import { createCleanedZip } from '../lib/exportCleaned'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
+import SavedDatasets from '../components/SavedDatasets.vue'
 
 const store = useDataset()
 const tab = ref(TYPE_KEYS.find((k) => store.tables[k]) ?? 'teacher')
@@ -104,6 +105,7 @@ const LOG_COLS = ['file', 'row_or_id', 'field', 'original_value', 'corrected_val
     <RouterLink v-if="store.ready" to="/generate" class="btn">ไปจัดตาราง</RouterLink>
     <RouterLink v-else-if="!store.allFilesReady" to="/upload" class="btn-ghost">กลับไปนำเข้า</RouterLink>
   </div>
+  <SavedDatasets />
 
   <div class="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
     <div class="card !p-4"><p class="text-sm text-slate-500">ไฟล์ที่พร้อม</p><p class="text-2xl font-bold text-primary-900">{{ store.summary.filesReady }}/7</p></div>
