@@ -106,26 +106,22 @@ const enabledRules = computed(() => {
     .map((code) => [code, ruleTitle(code)])
 })
 watch(scheduleId, () => { filters.value = [] })
-const ruleLabels = computed(() => {
-  void lang.value
-  if (!filters.value.length) return null
-  const labels = new Map()
-  for (const row of selectedRows.value) {
-    const subject = entityMap.value.subject.get(String(row.subject_id))
-    const room = entityMap.value.room.get(String(row.room_id))
-    const special = ['HR01', 'ACT01'].includes(row.subject_id)
-    const matches = {
-      A: !special && room && `A · ${room.room_name || room.room_type}`,
-      B: entityMap.value.teacher.get(String(row.teacher_id))?.role === 'Leader' && tr('B · ครูหัวหน้า', 'B · Leader'),
-      C: row.subject_id === 'HR01' && tr('C · โฮมรูม', 'C · Homeroom'),
-      D: row.subject_id === 'ACT01' && tr('D · กิจกรรม', 'D · Activity'),
-      E: row.subject_id !== 'ACT01' && Number(subject?.practice) > 0 && tr('E · วิชาปฏิบัติ', 'E · Practical'),
-    }
-    labels.set(row, filters.value.map((code) => matches[code]).filter(Boolean))
-  }
-  return labels
+function rowMatchesRule(row, code) {
+  const subject = entityMap.value.subject.get(String(row.subject_id))
+  const room = entityMap.value.room.get(String(row.room_id))
+  const special = ['HR01', 'ACT01'].includes(row.subject_id)
+  if (code === 'A') return !special && Boolean(room)
+  if (code === 'B') return entityMap.value.teacher.get(String(row.teacher_id))?.role === 'Leader'
+  if (code === 'C') return row.subject_id === 'HR01'
+  if (code === 'D') return row.subject_id === 'ACT01'
+  if (code === 'E') return row.subject_id !== 'ACT01' && Number(subject?.practice) > 0
+  return false
+}
+const displayedRows = computed(() => {
+  if (!filters.value.length) return selectedRows.value
+  return selectedRows.value.filter((row) => filters.value.some((code) => rowMatchesRule(row, code)))
 })
-const matchingPeriods = computed(() => selectedRows.value.filter((row) => ruleLabels.value?.get(row)?.length).length)
+const matchingPeriods = computed(() => displayedRows.value.length)
 
 const options = computed(() => {
   const names = nameOf.value[mode.value]
@@ -793,7 +789,7 @@ onBeforeUnmount(() => destinationsController?.abort())
 
     <div v-if="enabledRules.length" class="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
       <fieldset class="min-w-0">
-        <legend class="text-sm font-semibold text-emerald-950">{{ tr('เน้นคาบตามเงื่อนไขที่ใช้จัดตาราง', 'Highlight lessons by enabled rules') }}</legend>
+        <legend class="text-sm font-semibold text-emerald-950">{{ tr('กรองคาบตามเงื่อนไขที่ใช้จัดตาราง', 'Filter lessons by enabled rules') }}</legend>
         <div class="mt-2 flex flex-wrap gap-2">
           <label v-for="[code, title] in enabledRules" :key="code" class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm" :class="filters.includes(code) ? 'border-emerald-700 bg-emerald-100' : 'border-emerald-200 bg-white'">
             <input v-model="filters" type="checkbox" :value="code" class="accent-emerald-700" />{{ code }} · {{ title }}
@@ -849,11 +845,10 @@ onBeforeUnmount(() => destinationsController?.abort())
 
     <div v-if="selected && slots.length" ref="grid" class="mt-4 overflow-auto border border-slate-200 bg-white" :class="{ 'capturing-png': savingImage }">
       <TimetableGrid
-        :rows="selectedRows"
+        :rows="displayedRows"
         :slots="slots"
         :names="nameOf.subject" :teachers="nameOf.teacher"
         :colors="hue"
-        :rule-labels="ruleLabels"
         :leader-meeting="filters.includes('B') && mode === 'teacher' && entityMap.teacher.get(String(selected))?.role === 'Leader'"
         :mode="mode"
         :formal="formal"

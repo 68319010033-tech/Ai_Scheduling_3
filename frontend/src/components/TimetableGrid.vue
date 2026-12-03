@@ -11,7 +11,6 @@ const props = defineProps({
   mode: { type: String, required: true },
   formal: Boolean,
   periodsOnly: Boolean,
-  ruleLabels: Map,
   leaderMeeting: Boolean,
   editable: Boolean,
   editMode: Boolean,
@@ -147,7 +146,6 @@ function cellClasses(block) {
 function lessonClasses(lesson, block) {
   const id = lesson.event_id ? String(lesson.event_id) : block.eventId
   return {
-    'grid-lesson-muted': props.ruleLabels && !props.ruleLabels.get(lesson)?.length,
     'grid-lesson-interactive': Boolean(id || !props.editable),
     'grid-lesson-draggable': Boolean(props.editable && id),
     'grid-lesson-touch-drag': Boolean(props.editable && props.editMode && id),
@@ -338,7 +336,6 @@ onBeforeUnmount(() => {
             @keydown.space.prevent="onLessonClick(lesson, block)"
           >
             <strong>{{ lesson.subject_id }}</strong>
-            <span v-for="label in ruleLabels?.get(lesson)" :key="label" class="rounded border border-current px-1 font-semibold">{{ label }}</span>
             <span v-if="names[lesson.subject_id]" class="block">{{ names[lesson.subject_id] }}</span>
             <span v-if="mode !== 'group'" class="block">{{ lesson.group_id }}</span>
             <span class="block">{{ teachers[lesson.teacher_id] || '—' }}</span>
