@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import { TYPES, TYPE_KEYS } from '../lib/schema'
 import { summarize, validateAll } from '../lib/validate'
+import { clearScheduleResult } from '../lib/scheduleResult'
 
 const KEY = 'ai60-draft'
 
@@ -40,12 +41,19 @@ export const useDataset = defineStore('dataset', () => {
   function setTable(type, t) {
     tables.value[type] = t
     undoStack.value = []
+    clearScheduleResult()
   }
   function removeTable(type) {
     delete tables.value[type]
     undoStack.value = []
+    clearScheduleResult()
   }
-  function clearAll() { tables.value = {}; log.value = []; undoStack.value = [] }
+  function clearAll() {
+    tables.value = {}
+    log.value = []
+    undoStack.value = []
+    clearScheduleResult()
+  }
 
   function recordChange(action, field, original, corrected, reason) {
     undoStack.value.push(action)

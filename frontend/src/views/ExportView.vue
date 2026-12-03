@@ -21,7 +21,15 @@ const lockedRules = ref(false)
 const error = ref('')
 const exporting = ref(false)
 watch(scheduleResult, (result) => {
-  if (!result) return
+  if (!result) {
+    rows.value = []
+    snapshot.value = null
+    serverReport.value = null
+    serverTables.value = null
+    lockedRules.value = false
+    on.value = { A: false, B: false, C: false, D: false, E: false }
+    return
+  }
   rows.value = result.rows
   snapshot.value = result.tables ?? null
   serverReport.value = result.validation ?? null
@@ -117,9 +125,22 @@ async function exportExcel() {
 
   <section v-else class="empty-state">
     <FileCheck class="mx-auto size-10 text-slate-300" />
-    <h2 class="mt-3 text-lg font-bold">{{ tr('ยังไม่มีผลการตรวจ', 'No Validation Result Yet') }}</h2>
-    <p class="mt-2 text-sm text-slate-500">{{ rows.length ? tr('ตรวจความพร้อมของชุดข้อมูลและผลการตรวจตาราง', 'Check the dataset and schedule validation report') : tr('จัดตารางหรือเปิดตารางที่บันทึกไว้ก่อนส่งออก', 'Generate or open a saved timetable before exporting.') }}</p>
-    <RouterLink v-if="!rows.length" to="/timetable" class="btn mt-4">{{ tr('ไปหน้าตารางเรียน', 'Go to Timetable') }}</RouterLink>
+    <h2 class="mt-3 text-lg font-bold">{{ !rows.length && !store.allFilesReady ? tr('กรุณาอัปโหลดไฟล์ข้อมูลก่อน', 'Upload Input Files First') : !rows.length && !store.ready ? tr('กรุณาตรวจสอบข้อมูลก่อนจัดตาราง', 'Validate Dataset First') : tr('ยังไม่มีผลการตรวจ', 'No Validation Result Yet') }}</h2>
+    <p class="mt-2 text-sm text-slate-500">
+      {{ rows.length
+        ? tr('ตรวจความพร้อมของชุดข้อมูลและผลการตรวจตาราง', 'Check the dataset and schedule validation report')
+        : !store.allFilesReady
+          ? tr(`นำเข้าแล้ว ${store.summary.filesReady}/7 ไฟล์ กรุณาอัปโหลดไฟล์ CSV ให้ครบและจัดตารางก่อน หรือเปิดตารางที่บันทึกไว้`, `${store.summary.filesReady}/7 files uploaded. Upload all 7 CSV files and generate a timetable, or open a saved schedule.`)
+          : !store.ready
+            ? tr(`พบข้อผิดพลาด ${store.errors.length} รายการ กรุณาแก้ไขก่อนจัดตาราง`, `${store.errors.length} error(s) found. Resolve them before generating.`)
+            : tr('จัดตารางหรือเปิดตารางที่บันทึกไว้ก่อนส่งออก', 'Generate or open a saved timetable before exporting.') }}
+    </p>
+    <div v-if="!rows.length" class="mt-4 flex flex-wrap justify-center gap-2">
+      <RouterLink :to="!store.allFilesReady ? '/upload' : !store.ready ? '/validate' : '/generate'" class="btn">
+        {{ !store.allFilesReady ? tr('ไปอัปโหลดไฟล์', 'Go to Upload') : !store.ready ? tr('ไปตรวจสอบข้อมูล', 'Go to Validation') : tr('ไปจัดตาราง', 'Go to Generate') }}
+      </RouterLink>
+      <RouterLink to="/timetable" class="btn-ghost">{{ tr('เปิดตารางที่บันทึกไว้', 'Open Saved Timetable') }}</RouterLink>
+    </div>
   </section>
 
   <div class="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
