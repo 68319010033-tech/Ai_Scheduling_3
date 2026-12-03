@@ -4,6 +4,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { CalendarClock, Eye, EyeOff, LockKeyhole, Mail, UserRound } from 'lucide-vue-next'
 import { useAuth } from '../stores/auth'
 import { clearGoogleCallback, renderGoogleButton } from '../lib/googleIdentity'
+import { isDark, lang, tr } from '../lib/preferences'
+import PreferenceControls from '../components/PreferenceControls.vue'
 
 const auth = useAuth()
 const route = useRoute()
@@ -27,9 +29,9 @@ const googleError = ref('')
 const heading = ref(null)
 const orbits = [273, 334, 405, 486, 580, 685, 805]
 const action = computed(() => {
-  if (recovery.value === 'request') return 'ลืมรหัสผ่าน'
-  if (recovery.value === 'reset') return 'ตั้งรหัสผ่านใหม่'
-  return registering.value ? 'สมัครบัญชี' : 'เข้าสู่ระบบ'
+  if (recovery.value === 'request') return tr('ลืมรหัสผ่าน', 'Forgot Password')
+  if (recovery.value === 'reset') return tr('ตั้งรหัสผ่านใหม่', 'Reset Password')
+  return registering.value ? tr('สมัครบัญชี', 'Create Account') : tr('เข้าสู่ระบบ', 'Sign In')
 })
 
 async function loadConfig() {
@@ -42,12 +44,12 @@ async function loadConfig() {
 onMounted(loadConfig)
 
 async function mountGoogle(element) {
-  if (!element) return
+  if (!element || !config.value?.googleClientId) return
   googleError.value = ''
-  try { await renderGoogleButton(element, config.value.googleClientId, signInGoogle) }
+  try { await renderGoogleButton(element, config.value.googleClientId, signInGoogle, { locale: lang.value, dark: isDark.value }) }
   catch (cause) { if (element.isConnected) googleError.value = cause.message }
 }
-watch(googleButton, mountGoogle, { flush: 'post' })
+watch([googleButton, lang, isDark], ([element]) => mountGoogle(element), { flush: 'post' })
 onBeforeUnmount(() => clearGoogleCallback(signInGoogle))
 
 function resetFields() {
@@ -72,19 +74,19 @@ async function showRecovery(step) {
   heading.value?.focus()
 }
 
-async function run(action) {
+async function run(fn) {
   if (busy.value) return
   busy.value = true
   fieldError.value = {}
   error.value = ''
   try {
-    await action()
+    await fn()
   } catch (cause) {
     if (cause.code === 'EMAIL_ALREADY_EXISTS') {
       fieldError.value = { email: cause.message }
       return
     }
-    error.value = cause.message || 'เชื่อมต่อไม่ได้ กรุณาลองอีกครั้ง'
+    error.value = cause.message || tr('เชื่อมต่อไม่ได้ กรุณาลองอีกครั้ง', 'Unable to connect. Please try again.')
   } finally {
     busy.value = false
   }
@@ -108,7 +110,7 @@ function submit(event) {
   for (const input of event.currentTarget.querySelectorAll('input')) {
     const invalidName = input.name === 'name' && input.value.trim().length < 2
     if (invalidName || !input.validity.valid) {
-      fieldError.value = { [input.name]: invalidName ? 'กรุณากรอกชื่อผู้ใช้อย่างน้อย 2 ตัวอักษร' : input.validationMessage }
+      fieldError.value = { [input.name]: invalidName ? tr('กรุณากรอกชื่อผู้ใช้อย่างน้อย 2 ตัวอักษร', 'Enter a name with at least 2 characters.') : input.validationMessage }
       input.focus()
       return
     }
@@ -119,11 +121,17 @@ function submit(event) {
     if (recovery.value === 'request') {
       await auth.requestReset(address)
       await showRecovery('reset')
-      notice.value = 'หากอีเมลนี้อยู่ในระบบ เราได้ส่งรหัสยืนยันให้แล้ว รหัสมีอายุ 15 นาที'
+      notice.value = tr(
+        'หากอีเมลนี้อยู่ในระบบ เราได้ส่งรหัสยืนยันให้แล้ว รหัสมีอายุ 15 นาที',
+        'If this email exists in the system, a verification code has been sent (valid for 15 minutes).'
+      )
     } else if (recovery.value === 'reset') {
       await auth.resetPassword(address, code.value.trim().toUpperCase(), password.value)
       await showRecovery('')
-      notice.value = 'ตั้งรหัสผ่านใหม่แล้ว กรุณาเข้าสู่ระบบด้วยรหัสผ่านใหม่'
+      notice.value = tr(
+        'ตั้งรหัสผ่านใหม่แล้ว กรุณาเข้าสู่ระบบด้วยรหัสผ่านใหม่',
+        'Password updated. Please sign in with your new password.'
+      )
     } else {
       const credentials = { email: address, password: password.value }
       if (registering.value) credentials.name = name.value.trim()
@@ -134,7 +142,10 @@ function submit(event) {
 </script>
 
 <template>
-  <main class="auth-page relative isolate grid min-h-dvh place-items-center overflow-hidden px-4 py-8 sm:px-8 sm:py-12">
+  <main class="auth-page relative isolate grid min-h-dvh place-items-center overflow-hidden px-4 py-14 sm:px-8 sm:py-12">
+    <div class="fixed right-4 top-4 z-20 sm:right-6 sm:top-6">
+      <PreferenceControls variant="floating" />
+    </div>
     <svg viewBox="0 0 1800 1800" class="auth-orbits pointer-events-none absolute left-1/2 top-1/2 -z-10 -translate-1/2" aria-hidden="true">
       <defs>
         <linearGradient id="auth-orbit-gradient" x1="0" y1="0" x2="1" y2="1">
@@ -152,22 +163,24 @@ function submit(event) {
           <CalendarClock class="size-6" aria-hidden="true" />
         </span>
         <p class="text-xl font-bold tracking-tight text-primary-900 sm:text-2xl">AI Scheduling System</p>
-        <p class="mt-1 text-sm font-semibold text-primary-700">ระบบจัดตารางเรียนและตารางสอนอัตโนมัติ</p>
-        <p class="mt-2 text-xs leading-relaxed text-slate-500 sm:text-sm">ช่วยจัดตารางครู ห้องเรียน และรายวิชาได้ง่ายขึ้น</p>
+        <p class="mt-1 text-sm font-semibold text-primary-700">{{ tr('ระบบจัดตารางเรียนและตารางสอนอัตโนมัติ', 'Automated Timetable Scheduling System') }}</p>
+        <p class="mt-2 text-xs leading-relaxed text-slate-500 sm:text-sm">{{ tr('ช่วยจัดตารางครู ห้องเรียน และรายวิชาได้ง่ายขึ้น', 'Organize teachers, rooms, and class schedules effortlessly') }}</p>
         <div class="my-5 border-t border-slate-200"></div>
-        <h1 id="auth-heading" ref="heading" tabindex="-1" class="text-xl font-bold sm:text-2xl">{{ action }}</h1>
+        <h1 id="auth-heading" ref="heading" tabindex="-1" class="text-xl font-bold focus:outline-none sm:text-2xl">{{ action }}</h1>
       </header>
       <p v-if="notice" role="status" class="mt-3 rounded-lg bg-emerald-50 p-3 text-sm text-primary-900">{{ notice }}</p>
       <p v-if="configFailed" role="status" class="mt-3 text-sm text-slate-700">
-        โหลดตัวเลือกการเข้าสู่ระบบไม่ได้
-        <button type="button" class="font-semibold text-primary-700 underline" :disabled="configLoading || busy" @click="loadConfig">ลองโหลดอีกครั้ง</button>
+        {{ tr('โหลดตัวเลือกการเข้าสู่ระบบไม่ได้', 'Could not load sign-in options') }}
+        <button type="button" class="font-semibold text-primary-700 underline" :disabled="configLoading || busy" @click="loadConfig">{{ tr('ลองโหลดอีกครั้ง', 'Retry') }}</button>
       </p>
       <div v-if="recovery && !config?.emailResetEnabled" role="status" class="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-        {{ configLoading ? 'กำลังตรวจสอบบริการส่งอีเมล…' : 'ขณะนี้ระบบส่งรหัสทางอีเมลยังไม่พร้อมใช้งาน กรุณาติดต่อผู้ดูแลระบบ' }}
+        {{ configLoading
+          ? tr('กำลังตรวจสอบบริการส่งอีเมล…', 'Checking email service…')
+          : tr('ขณะนี้ระบบส่งรหัสทางอีเมลยังไม่พร้อมใช้งาน กรุณาติดต่อผู้ดูแลระบบ', 'Email password recovery is currently unavailable. Please contact an administrator.') }}
       </div>
       <form v-if="(recovery && config?.emailResetEnabled) || (!recovery && config?.passwordAuthEnabled !== false)" class="mt-6 space-y-4" novalidate @submit.prevent="submit" @input="fieldError = {}; error = ''">
         <label v-if="registering" class="block font-semibold">
-          ชื่อผู้ใช้
+          {{ tr('ชื่อผู้ใช้', 'Full Name') }}
           <span class="relative mt-1 block">
             <UserRound class="pointer-events-none absolute left-3 top-1/2 size-[18px] -translate-y-1/2 text-slate-500" aria-hidden="true" />
             <input name="name" :aria-invalid="!!fieldError.name" :aria-describedby="fieldError.name ? 'auth-name-error' : undefined" v-model="name" autocomplete="name" minlength="2" required class="auth-input pl-10" />
@@ -175,7 +188,7 @@ function submit(event) {
         <span v-if="fieldError.name" id="auth-name-error" role="alert" class="mt-1 block text-sm font-normal text-red-700">{{ fieldError.name }}</span>
         </label>
         <label class="block font-semibold">
-          อีเมล
+          {{ tr('อีเมล', 'Email') }}
           <span class="relative mt-1 block">
             <Mail class="pointer-events-none absolute left-3 top-1/2 size-[18px] -translate-y-1/2 text-slate-500" aria-hidden="true" />
             <input name="email" :aria-invalid="!!fieldError.email" :aria-describedby="fieldError.email ? 'auth-email-error' : undefined" v-model="email" type="email" autocomplete="email" :readonly="recovery === 'reset'" required class="auth-input pl-10 read-only:bg-slate-50" />
@@ -183,42 +196,50 @@ function submit(event) {
         <span v-if="fieldError.email" id="auth-email-error" role="alert" class="mt-1 block text-sm font-normal text-red-700">{{ fieldError.email }}</span>
         </label>
         <label v-if="recovery === 'reset'" class="block font-semibold">
-          รหัสยืนยันจากอีเมล
+          {{ tr('รหัสยืนยันจากอีเมล', 'Email Verification Code') }}
           <input name="code" :aria-invalid="!!fieldError.code" :aria-describedby="fieldError.code ? 'auth-code-error' : undefined" v-model.trim="code" required maxlength="6" pattern="[0-9A-Fa-f]{6}" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" class="auth-input mt-1 uppercase" />
         <span v-if="fieldError.code" id="auth-code-error" role="alert" class="mt-1 block text-sm font-normal text-red-700">{{ fieldError.code }}</span>
         </label>
         <div v-if="recovery !== 'request'">
           <div class="flex flex-wrap items-center justify-between gap-x-2">
-            <label for="login-password" class="font-semibold">{{ recovery === 'reset' ? 'รหัสผ่านใหม่' : 'รหัสผ่าน' }}</label>
-            <button v-if="!recovery && !registering" type="button" class="min-h-8 font-semibold text-primary-700 underline underline-offset-4" :disabled="busy" @click="showRecovery('request')">ลืมรหัสผ่าน</button>
+            <label for="login-password" class="font-semibold">{{ recovery === 'reset' ? tr('รหัสผ่านใหม่', 'New Password') : tr('รหัสผ่าน', 'Password') }}</label>
+            <button v-if="!recovery && !registering" type="button" class="min-h-8 font-semibold text-primary-700 underline underline-offset-4" :disabled="busy" @click="showRecovery('request')">{{ tr('ลืมรหัสผ่าน', 'Forgot password?') }}</button>
           </div>
           <div class="relative mt-1">
             <LockKeyhole class="pointer-events-none absolute left-3 top-1/2 size-[18px] -translate-y-1/2 text-slate-500" aria-hidden="true" />
             <input id="login-password" name="password" :aria-invalid="!!fieldError.password" :aria-describedby="fieldError.password ? 'auth-password-error' : undefined" v-model="password" :type="reveal ? 'text' : 'password'" :autocomplete="registering || recovery ? 'new-password' : 'current-password'" :minlength="registering || recovery ? 6 : undefined" required class="auth-input pl-10 pr-12" />
-            <button type="button" class="absolute inset-y-1 right-1 grid w-10 place-items-center rounded-md text-slate-700 hover:bg-primary-50" aria-controls="login-password" :aria-label="reveal ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'" @click="reveal = !reveal">
+            <button type="button" class="absolute inset-y-1 right-1 grid w-10 place-items-center rounded-md text-slate-700 hover:bg-primary-50" aria-controls="login-password" :aria-label="reveal ? tr('ซ่อนรหัสผ่าน', 'Hide password') : tr('แสดงรหัสผ่าน', 'Show password')" @click="reveal = !reveal">
               <EyeOff v-if="reveal" class="size-5" /><Eye v-else class="size-5" />
             </button>
           </div><span v-if="fieldError.password" id="auth-password-error" role="alert" class="mt-1 block text-sm font-normal text-red-700">{{ fieldError.password }}</span>
         
         </div>
-        <button type="submit" class="btn w-full" :disabled="busy">{{ busy ? 'กำลังดำเนินการ…' : recovery === 'request' ? 'ส่งรหัสยืนยัน' : recovery === 'reset' ? 'บันทึกรหัสผ่านใหม่' : action }}</button>
+        <button type="submit" class="btn w-full" :disabled="busy">
+          {{ busy
+            ? tr('กำลังดำเนินการ…', 'Please wait…')
+            : recovery === 'request'
+              ? tr('ส่งรหัสยืนยัน', 'Send Verification Code')
+              : recovery === 'reset'
+                ? tr('บันทึกรหัสผ่านใหม่', 'Save New Password')
+                : action }}
+        </button>
       </form>
       <p v-if="error || (!notice && !recovery && auth.sessionError)" role="alert" class="mt-2 text-sm text-red-700">{{ error || auth.sessionError }}</p>
       <div v-if="recovery" class="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-sm">
-        <button type="button" class="font-semibold text-primary-700 underline" :disabled="busy" @click="showRecovery('')">กลับไปเข้าสู่ระบบ</button>
-        <button v-if="recovery === 'reset'" type="button" class="font-semibold text-primary-700 underline" :disabled="busy" @click="showRecovery('request')">เปลี่ยนอีเมลหรือขอรหัสใหม่</button>
+        <button type="button" class="font-semibold text-primary-700 underline" :disabled="busy" @click="showRecovery('')">{{ tr('กลับไปเข้าสู่ระบบ', 'Back to sign in') }}</button>
+        <button v-if="recovery === 'reset'" type="button" class="font-semibold text-primary-700 underline" :disabled="busy" @click="showRecovery('request')">{{ tr('เปลี่ยนอีเมลหรือขอรหัสใหม่', 'Change email or resend code') }}</button>
       </div>
       <template v-else>
         <div v-if="config?.googleLoginEnabled && config.googleClientId" class="mt-5 border-t border-slate-200 pt-5">
           <div ref="googleButton" :inert="busy" class="flex min-h-10 w-full justify-center" />
           <p v-if="googleError" role="status" class="text-sm text-slate-700">
             {{ googleError }}
-            <button type="button" class="font-semibold text-primary-700 underline" :disabled="busy" @click="mountGoogle(googleButton)">ลองอีกครั้ง</button>
+            <button type="button" class="font-semibold text-primary-700 underline" :disabled="busy" @click="mountGoogle(googleButton)">{{ tr('ลองอีกครั้ง', 'Try again') }}</button>
           </p>
         </div>
         <div v-if="config?.passwordAuthEnabled !== false" class="mt-5 text-center text-sm text-slate-600">
-          <span>{{ registering ? 'มีบัญชีแล้ว' : 'ยังไม่มีบัญชี' }}</span>
-          <button type="button" class="ml-2 min-h-8 font-semibold text-primary-700 underline underline-offset-4" :disabled="busy" @click="toggleMode">{{ registering ? 'กลับไปเข้าสู่ระบบ' : 'สมัครบัญชีใหม่' }}</button>
+          <span>{{ registering ? tr('มีบัญชีแล้ว', 'Already have an account?') : tr('ยังไม่มีบัญชี', 'Need an account?') }}</span>
+          <button type="button" class="ml-2 min-h-8 font-semibold text-primary-700 underline underline-offset-4" :disabled="busy" @click="toggleMode">{{ registering ? tr('กลับไปเข้าสู่ระบบ', 'Sign in') : tr('สมัครบัญชีใหม่', 'Create account') }}</button>
         </div>
       </template>
     </section>

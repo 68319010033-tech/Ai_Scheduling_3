@@ -3,12 +3,12 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeftRight, CalendarDays, Merge, Move, Split, Undo2, X } from 'lucide-vue-next'
-import { RULES } from '../lib/checkSchedule'
 import TimetableGrid from '../components/TimetableGrid.vue'
-import { KEY, MODES, timetableNames } from '../lib/timetableSections'
+import { getModes, KEY, timetableNames } from '../lib/timetableSections'
 import { useDataset } from '../stores/dataset'
 import { downloadBlob } from '../lib/csv'
 import SavedSchedules from '../components/SavedSchedules.vue'
+import { lang, ruleTitle, tr } from '../lib/preferences'
 import {
   editSchedule,
   fetchAvailableSlots,
@@ -21,6 +21,7 @@ import {
 } from '../lib/scheduleResult'
 import {
   dayLabel,
+  dayLongLabel,
   explainBlockedSlot,
   findMergeableBlocks,
   formatPeriods,
@@ -90,13 +91,23 @@ const entityMap = computed(() => ({
   slot: new Map(T('timeslot').map((r) => [String(r.timeslot_id), r])),
 }))
 
+const modesList = computed(() => {
+  void lang.value
+  return getModes()
+})
 const nameOf = computed(() => timetableNames(tables.value))
 const selectedRows = computed(() => rows.value.filter((row) => row[KEY[mode.value]] === selected.value))
 
 const filters = ref([])
-const enabledRules = computed(() => RULES.filter(([code]) => 'ABCDE'.includes(code) && rulesMap.value[code]))
+const enabledRules = computed(() => {
+  void lang.value
+  return ['A', 'B', 'C', 'D', 'E']
+    .filter((code) => rulesMap.value[code])
+    .map((code) => [code, ruleTitle(code)])
+})
 watch(scheduleId, () => { filters.value = [] })
 const ruleLabels = computed(() => {
+  void lang.value
   if (!filters.value.length) return null
   const labels = new Map()
   for (const row of selectedRows.value) {
@@ -105,10 +116,10 @@ const ruleLabels = computed(() => {
     const special = ['HR01', 'ACT01'].includes(row.subject_id)
     const matches = {
       A: !special && room && `A · ${room.room_name || room.room_type}`,
-      B: entityMap.value.teacher.get(String(row.teacher_id))?.role === 'Leader' && 'B · ครูหัวหน้า',
-      C: row.subject_id === 'HR01' && 'C · โฮมรูม',
-      D: row.subject_id === 'ACT01' && 'D · กิจกรรม',
-      E: row.subject_id !== 'ACT01' && Number(subject?.practice) > 0 && 'E · วิชาปฏิบัติ',
+      B: entityMap.value.teacher.get(String(row.teacher_id))?.role === 'Leader' && tr('B · ครูหัวหน้า', 'B · Leader'),
+      C: row.subject_id === 'HR01' && tr('C · โฮมรูม', 'C · Homeroom'),
+      D: row.subject_id === 'ACT01' && tr('D · กิจกรรม', 'D · Activity'),
+      E: row.subject_id !== 'ACT01' && Number(subject?.practice) > 0 && tr('E · วิชาปฏิบัติ', 'E · Practical'),
     }
     labels.set(row, filters.value.map((code) => matches[code]).filter(Boolean))
   }
@@ -179,6 +190,7 @@ const roomOptionsForActive = computed(() => {
 })
 
 const blockedReasons = computed(() => {
+  void lang.value
   const reasons = {}
   if (!activeBlock.value || loadingDestinations.value) return reasons
   const occupied = new Set()
@@ -198,7 +210,10 @@ const blockedReasons = computed(() => {
     const key = `${ts.day}|${p}`
     if (occupied.has(key) || validCells.value.has(key)) continue
     if (preferredRoomId.value && anyRoomValid.has(key)) {
-      reasons[key] = `ห้อง ${preferredRoomId.value} ไม่ว่างตลอดช่วงเวลานี้ (เลือก “ห้องอัตโนมัติ” เพื่อวางในห้องว่างอื่นได้)`
+      reasons[key] = tr(
+        `ห้อง ${preferredRoomId.value} ไม่ว่างตลอดช่วงเวลานี้ (เลือก “ห้องอัตโนมัติ” เพื่อวางในห้องว่างอื่นได้)`,
+        `Room ${preferredRoomId.value} is not free across this window (switch room to “Auto” to use another free room)`
+      )
       continue
     }
     reasons[key] = explainBlockedSlot({
@@ -252,7 +267,7 @@ async function loadDestinations(blockId, roomFilter = '') {
     .catch((cause) => {
       if (controller.signal.aborted) return []
       destinations.value = []
-      editError.value = `ค้นหาช่องว่างไม่ได้ · ${cause.message}`
+      editError.value = `${tr('ค้นหาช่องว่างไม่ได้', 'Could not find available slots')} · ${cause.message}`
       return []
     })
     .finally(() => {
@@ -276,7 +291,9 @@ function applyServerMutation(updated, fallbackNotice = '') {
   })
   clearSelection()
   editError.value = ''
-  const noticeText = updated.notices?.length ? updated.notices.join(' · ') : fallbackNotice
+  const noticeText = lang.value === 'en' && fallbackNotice
+    ? fallbackNotice
+    : (updated.notices?.length ? updated.notices.join(' · ') : fallbackNotice)
   editNotice.value = noticeText
 }
 
@@ -299,10 +316,16 @@ async function commitMove(blockId, dest, customRoomId = '') {
       requireValid: true,
       dryRun: false,
     })
-    applyServerMutation(updated, 'ย้ายคาบเรียนเรียบร้อยแล้ว')
+    applyServerMutation(
+      updated,
+      tr(
+        'ย้ายคาบเรียนเรียบร้อยแล้ว',
+        `Moved lesson to ${dayLabel(dest.day)} P${formatPeriods(dest.periods)} (${roomId})`
+      )
+    )
     return true
   } catch (cause) {
-    editError.value = cause.message || 'ย้ายคาบเรียนไม่สำเร็จ'
+    editError.value = cause.message || tr('ย้ายคาบเรียนไม่สำเร็จ', 'Failed to move lesson')
     return false
   } finally {
     mutating.value = false
@@ -322,10 +345,10 @@ async function commitSwap(blockIdA, blockIdB) {
       requireValid: true,
       dryRun: false,
     })
-    applyServerMutation(updated, 'สลับคาบเรียนเรียบร้อยแล้ว')
+    applyServerMutation(updated, tr('สลับคาบเรียนเรียบร้อยแล้ว', 'Swapped lessons'))
     return true
   } catch (cause) {
-    editError.value = cause.message || 'ไม่สามารถสลับคาบเรียนคู่นี้ได้'
+    editError.value = cause.message || tr('ไม่สามารถสลับคาบเรียนคู่นี้ได้', 'Could not swap these lessons')
     return false
   } finally {
     mutating.value = false
@@ -339,9 +362,9 @@ async function undoEdit() {
   blockedMessage.value = ''
   try {
     const updated = await undoScheduleEdit(scheduleId.value)
-    applyServerMutation(updated, 'ย้อนกลับการแก้ไขล่าสุดแล้ว')
+    applyServerMutation(updated, tr('ย้อนกลับการแก้ไขล่าสุดแล้ว', 'Undid last edit'))
   } catch (cause) {
-    editError.value = `ย้อนกลับไม่ได้ · ${cause.message}`
+    editError.value = `${tr('ย้อนกลับไม่ได้', 'Could not undo')} · ${cause.message}`
   } finally {
     mutating.value = false
   }
@@ -395,7 +418,6 @@ async function onDragEnd({ blockId, day, period, targetBlockId }) {
     return
   }
 
-  // ถ้ารีบปล่อยก่อน available-slots ตอบกลับ ให้รอคำตอบก่อนตัดสินใจ
   if (loadingDestinations.value && pendingDestinationsPromise) {
     await pendingDestinationsPromise
   }
@@ -406,27 +428,27 @@ async function onDragEnd({ blockId, day, period, targetBlockId }) {
     return
   }
 
-  // ถ้าปล่อยลงบนคาบอื่นที่มีความยาวเท่ากัน ลองสลับคาบ (swap)
   const target = targetBlockId ? eventById.value.get(targetBlockId) : null
   if (dragged && target && targetBlockId !== blockId) {
     if (Number(target.length) === Number(dragged.length)) {
       await commitSwap(blockId, targetBlockId)
     } else {
-      editError.value = `ไม่สามารถสลับคาบที่มีความยาวไม่เท่ากัน (${dragged.length} คาบ กับ ${target.length} คาบ)`
+      editError.value = tr(
+        `ไม่สามารถสลับคาบที่มีความยาวไม่เท่ากัน (${dragged.length} คาบ กับ ${target.length} คาบ)`,
+        `Cannot swap blocks of different lengths (${dragged.length} vs ${target.length} periods)`
+      )
       if (!editMode.value) clearSelection()
     }
     return
   }
 
-  // ถ้าปล่อยลงช่องเดิม ไม่ต้องทำอะไร
   if (dragged && (dragged.day === day && (dragged.periods ?? []).includes(Number(period)))) {
     if (!editMode.value) clearSelection()
     return
   }
 
-  // ปล่อยลงช่องว่างที่ขัดเงื่อนไข → แสดงสาเหตุ
   if (dragged) {
-    blockedMessage.value = blockedReasons.value[`${day}|${period}`] || explainBlockedSlot({
+    blockedMessage.value = explainBlockedSlot({
       block: dragged,
       day,
       period,
@@ -457,7 +479,6 @@ async function onLessonClick({ lesson, blockId, block }) {
       clearSelection()
       return
     }
-    // ถ้ามีคาบที่เลือกไว้แล้ว และแตะอีกคาบที่มีความยาวเท่ากัน ให้เปิดรายละเอียดหรือเลือกคาบใหม่
     preferredRoomId.value = ''
     activeBlockId.value = blockId
     editNotice.value = ''
@@ -499,7 +520,7 @@ function toggleEditMode() {
   if (!editMode.value) clearSelection()
 }
 
-// หน้าต่างรายละเอียดคาบเรียน + เปลี่ยนห้อง / แยกคาบ / รวมคาบ
+// หน้าต่างรายละเอียดคาบเรียน + แยกคาบ
 const detailBlock = computed(() => {
   const id = detailTarget.value?.blockId
   return id ? eventById.value.get(id) ?? null : null
@@ -549,7 +570,10 @@ const detailInfo = computed(() => {
 const splitOptions = computed(() => {
   const len = Number(detailInfo.value?.length ?? 0)
   if (!canEdit.value || !detailBlock.value || len < 2) return []
-  return Array.from({ length: len - 1 }, (_, i) => ({ splitAt: i + 1, label: `${i + 1} + ${len - i - 1} คาบ` }))
+  return Array.from({ length: len - 1 }, (_, i) => ({
+    splitAt: i + 1,
+    label: `${i + 1} + ${len - i - 1} ${tr('คาบ', 'periods')}`,
+  }))
 })
 
 const mergePairs = computed(() => {
@@ -571,7 +595,7 @@ async function openDetailDialog(target) {
 }
 
 function closeDetailDialog() {
-  detailDialog.value?.close()
+  if (detailDialog.value?.open) detailDialog.value.close()
   detailTarget.value = null
   detailError.value = ''
 }
@@ -593,10 +617,10 @@ async function splitDetailBlock(splitAt) {
       requireValid: true,
       dryRun: false,
     })
-    applyServerMutation(updated, 'แยกคาบเรียนเรียบร้อยแล้ว')
+    applyServerMutation(updated, tr('แยกคาบเรียนเรียบร้อยแล้ว', 'Split lesson block'))
     closeDetailDialog()
   } catch (cause) {
-    detailError.value = cause.message || 'แยกคาบเรียนไม่สำเร็จ'
+    detailError.value = cause.message || tr('แยกคาบเรียนไม่สำเร็จ', 'Failed to split lesson block')
   } finally {
     mutating.value = false
   }
@@ -616,32 +640,32 @@ async function mergeWithBlock(block, otherBlock) {
       requireValid: true,
       dryRun: false,
     })
-    applyServerMutation(updated, 'รวมคาบเรียนเรียบร้อยแล้ว')
+    applyServerMutation(updated, tr('รวมคาบเรียนเรียบร้อยแล้ว', 'Merged lesson blocks'))
   } catch (cause) {
-    editError.value = cause.message || 'รวมคาบเรียนไม่สำเร็จ'
+    editError.value = cause.message || tr('รวมคาบเรียนไม่สำเร็จ', 'Failed to merge lesson blocks')
   } finally {
     mutating.value = false
   }
 }
 
-// ส่งออก PNG (ล้างไฮไลต์การแก้ไขก่อนจับภาพทุกครั้ง)
+// ส่งออก PNG (ล้างไฮไลต์และบังคับพื้นขาวเสมอก่อนจับภาพ)
 async function saveImage() {
   const table = grid.value?.querySelector('table')
   if (!table || savingImage.value) return
   clearSelection()
-  await nextTick()
   savingImage.value = true
   imageError.value = ''
+  await nextTick()
   const id = selected.value.replace(/[^\p{L}\p{N}._-]/gu, '_')
   const filename = `timetable-${mode.value}-${id}.png`
   try {
     const { toBlob } = await import('html-to-image')
     await document.fonts?.ready
     const blob = await toBlob(table, { backgroundColor: '#fff', pixelRatio: 2 })
-    if (!blob) throw new Error('สร้างรูปภาพไม่สำเร็จ')
+    if (!blob) throw new Error(tr('สร้างรูปภาพไม่สำเร็จ', 'Failed to render image'))
     downloadBlob(filename, blob)
   } catch (cause) {
-    imageError.value = `ดาวน์โหลด PNG ไม่สำเร็จ · ${cause.message}`
+    imageError.value = `${tr('ดาวน์โหลด PNG ไม่สำเร็จ', 'PNG download failed')} · ${cause.message}`
   } finally {
     savingImage.value = false
   }
@@ -664,9 +688,9 @@ watch(() => route.query.scheduleId, async (id, _, onCleanup) => {
   loading.value = true
   try {
     const result = await fetchSchedule(id, { signal: controller.signal })
-    if (!controller.signal.aborted) saveScheduleResult({ ...result, id, name: result.name || `ตาราง ${id}` })
+    if (!controller.signal.aborted) saveScheduleResult({ ...result, id, name: result.name || `${tr('ตาราง', 'Schedule')} ${id}` })
   } catch (e) {
-    if (!controller.signal.aborted) error.value = `โหลดตารางไม่สำเร็จ · ${e.message}`
+    if (!controller.signal.aborted) error.value = `${tr('โหลดตารางไม่สำเร็จ', 'Failed to load timetable')} · ${e.message}`
   } finally {
     if (!controller.signal.aborted) loading.value = false
   }
@@ -677,36 +701,50 @@ onBeforeUnmount(() => destinationsController?.abort())
 
 <template>
   <div class="workspace">
-  <WorkflowHeader title="ตารางเรียน" description="สำรวจผลลัพธ์ตามกลุ่มเรียน ครู หรือห้อง พร้อมส่งออกตารางสำหรับใช้งานจริง" />
+  <WorkflowHeader
+    :title="tr('ตารางเรียน', 'Timetable')"
+    :description="tr('สำรวจผลลัพธ์ตามกลุ่มเรียน ครู หรือห้อง พร้อมส่งออกตารางสำหรับใช้งานจริง', 'Inspect schedules by class group, teacher, or room, drag to edit, and export ready-to-use files.')"
+  />
 
   <SavedSchedules />
   <section v-if="loading || error || scheduleStorageError" class="card flex flex-wrap items-center gap-3">
-    <span v-if="loading" role="status">กำลังโหลดตาราง…</span>
+    <span v-if="loading" role="status">{{ tr('กำลังโหลดตาราง…', 'Loading timetable…') }}</span>
 
-    <ActionModal v-if="error" error>{{ error }}</ActionModal>
-    <p v-if="scheduleStorageError" class="w-full text-sm text-amber-700" role="status">เบราว์เซอร์เก็บผลตารางไม่ได้ กรุณาส่งออกไฟล์ก่อนรีเฟรช</p>
+    <ActionModal v-if="error" error @close="error = ''">{{ error }}</ActionModal>
+    <p v-if="scheduleStorageError" class="w-full text-sm text-amber-700" role="status">{{ tr('เบราว์เซอร์เก็บผลตารางไม่ได้ กรุณาส่งออกไฟล์ก่อนรีเฟรช', 'Browser storage is unavailable. Export your files before refreshing.') }}</p>
   </section>
   <section v-if="!rows.length && !loading" class="empty-state">
     <span class="icon-tile !size-16"><CalendarDays class="size-8" /></span>
-    <h2 class="mt-4 text-xl font-bold">ยังไม่มีผลตารางเรียน</h2>
-    <p class="mx-auto mt-2 max-w-md text-sm text-slate-500">เริ่มจัดตารางจากชุดข้อมูลที่ผ่านการตรวจสอบ หรือเปิดตารางที่บันทึกไว้ด้านบน</p>
-    <RouterLink to="/generate" class="btn mt-5">ไปจัดตาราง</RouterLink>
+    <h2 class="mt-4 text-xl font-bold">{{ tr('ยังไม่มีผลตารางเรียน', 'No Timetable Yet') }}</h2>
+    <p class="mx-auto mt-2 max-w-md text-sm text-slate-500">{{ tr('เริ่มจัดตารางจากชุดข้อมูลที่ผ่านการตรวจสอบ หรือเปิดตารางที่บันทึกไว้ด้านบน', 'Generate a timetable from your validated dataset or open a saved schedule above.') }}</p>
+    <RouterLink to="/generate" class="btn mt-5">{{ tr('ไปจัดตาราง', 'Go to Generate') }}</RouterLink>
   </section>
 
   <template v-if="rows.length && !loading">
-    <p v-if="!slots.length" class="mt-3 text-amber-700">นำเข้าไฟล์ช่วงเวลาเพื่อแสดงตารางและคำนวณตัวชี้วัด</p>
+    <p v-if="!slots.length" class="mt-3 text-amber-700">{{ tr('นำเข้าไฟล์ช่วงเวลาเพื่อแสดงตารางและคำนวณตัวชี้วัด', 'Import timeslot.csv to display the grid and calculate utilization metrics.') }}</p>
     <section class="card mt-4">
     <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <h2 class="text-lg font-bold">เลือกมุมมองตาราง</h2>
-      <div role="group" aria-label="รูปแบบตาราง" class="inline-flex gap-1 rounded-xl border border-primary-700 bg-white p-1">
-        <button v-for="style in [{ mono: false, label: 'ตารางสีสัน' }, { mono: true, label: 'ตารางขาวดำ' }]" :key="style.label" type="button" class="rounded-lg px-4 py-2 font-bold" :class="formal === style.mono ? 'bg-primary-700 text-white' : 'text-primary-900 hover:bg-primary-50'" :aria-pressed="formal === style.mono" :disabled="savingImage" @click="formal = style.mono">{{ style.label }}</button>
+      <h2 class="text-lg font-bold">{{ tr('เลือกมุมมองตาราง', 'Timetable View') }}</h2>
+      <div role="group" :aria-label="tr('รูปแบบตาราง', 'Timetable style')" class="inline-flex gap-1 rounded-xl border border-primary-700 bg-white p-1">
+        <button
+          v-for="style in [{ mono: false, label: tr('ตารางสีสัน', 'Colorful') }, { mono: true, label: tr('ตารางขาวดำ', 'Formal B&W') }]"
+          :key="String(style.mono)"
+          type="button"
+          class="rounded-lg px-4 py-2 font-bold"
+          :class="formal === style.mono ? 'bg-primary-700 text-white' : 'text-primary-900 hover:bg-primary-50'"
+          :aria-pressed="formal === style.mono"
+          :disabled="savingImage"
+          @click="formal = style.mono"
+        >
+          {{ style.label }}
+        </button>
       </div>
     </div>
     <div class="flex flex-wrap gap-2">
-      <button v-for="[key, label] in MODES" :key="key" class="rounded-lg px-4 py-2" :aria-pressed="mode === key" :class="mode === key ? 'bg-primary-700 text-white' : 'bg-white hover:bg-slate-100'" @click="mode = key">{{ label }}</button>
-      <input v-model="query" type="search" placeholder="ค้นหาจากรหัสหรือชื่อ" aria-label="ค้นหาจากรหัสหรือชื่อ" class="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2" />
-      <select v-model="selected" :disabled="!options.length" class="max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2" aria-label="เลือกรายการ">
-        <option v-if="!options.length" value="">ไม่พบรายการ</option>
+      <button v-for="[key, label] in modesList" :key="key" class="rounded-lg px-4 py-2" :aria-pressed="mode === key" :class="mode === key ? 'bg-primary-700 text-white' : 'bg-white hover:bg-slate-100'" @click="mode = key">{{ label }}</button>
+      <input v-model="query" type="search" :placeholder="tr('ค้นหาจากรหัสหรือชื่อ', 'Search by ID or name')" :aria-label="tr('ค้นหาจากรหัสหรือชื่อ', 'Search by ID or name')" class="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2" />
+      <select v-model="selected" :disabled="!options.length" class="max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2" :aria-label="tr('เลือกรายการ', 'Select entity')">
+        <option v-if="!options.length" value="">{{ tr('ไม่พบรายการ', 'No matches') }}</option>
         <option v-for="o in options" :key="o" :value="o">{{ o }} · {{ nameOf[mode][o] ?? '' }}</option>
       </select>
     </div>
@@ -721,14 +759,14 @@ onBeforeUnmount(() => destinationsController?.abort())
           :disabled="mutating"
           @click="toggleEditMode"
         >
-          <Move class="h-4 w-4" />{{ editMode ? 'กำลังอยู่ในโหมดย้ายคาบ' : 'โหมดย้ายคาบ' }}
+          <Move class="h-4 w-4" />{{ editMode ? tr('กำลังอยู่ในโหมดย้ายคาบ', 'Move Mode Active') : tr('โหมดย้ายคาบ', 'Move Mode') }}
         </button>
         <details v-if="canEdit" class="relative">
-          <summary class="btn-ghost cursor-pointer"><Merge class="size-4" />รวมกับคาบติดกัน</summary>
-          <div class="absolute left-0 z-10 mt-1 w-72 max-w-[80vw] rounded-xl border bg-white p-3 shadow-lg">
-            <p v-if="!mergePairs.length" class="text-sm">ไม่มีคาบติดกันที่รวมได้ในตารางนี้</p>
+          <summary class="btn-ghost cursor-pointer"><Merge class="size-4" />{{ tr('รวมกับคาบติดกัน', 'Merge Adjacent') }}</summary>
+          <div class="absolute left-0 z-10 mt-1 w-72 max-w-[80vw] rounded-xl border border-slate-200 bg-white p-3 shadow-lg">
+            <p v-if="!mergePairs.length" class="text-sm">{{ tr('ไม่มีคาบติดกันที่รวมได้ในตารางนี้', 'No mergeable adjacent blocks in this view') }}</p>
             <button v-for="{ block, other } in mergePairs" :key="block.event_id + ':' + other.event_id" type="button" class="btn-ghost mb-1 w-full" :disabled="mutating" @click="mergeWithBlock(block, other)">
-              {{ block.subject_id }} · {{ dayLabel(block.day) }} · คาบ {{ formatPeriods(block.periods) }} + {{ formatPeriods(other.periods) }}
+              {{ block.subject_id }} · {{ dayLabel(block.day) }} · {{ tr('คาบ', 'P') }} {{ formatPeriods(block.periods) }} + {{ formatPeriods(other.periods) }}
             </button>
           </div>
         </details>
@@ -739,69 +777,69 @@ onBeforeUnmount(() => destinationsController?.abort())
           :disabled="!canUndo || mutating"
           @click="undoEdit"
         >
-          <Undo2 class="h-4 w-4" />ย้อนกลับ<span v-if="undoDepth"> ({{ undoDepth }})</span>
+          <Undo2 class="h-4 w-4" />{{ tr('ย้อนกลับ', 'Undo') }}<span v-if="undoDepth"> ({{ undoDepth }})</span>
         </button>
-        <button class="btn-ghost" :disabled="savingImage || !selected" @click="saveImage">{{ savingImage ? 'กำลังสร้างรูป…' : 'ดาวน์โหลด PNG' }}</button>
+        <button class="btn-ghost" :disabled="savingImage || !selected" @click="saveImage">{{ savingImage ? tr('กำลังสร้างรูป…', 'Saving PNG…') : tr('ดาวน์โหลด PNG', 'Download PNG') }}</button>
       </template>
     </div>
 
     <div v-if="enabledRules.length" class="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
       <fieldset class="min-w-0">
-        <legend class="text-sm font-semibold text-emerald-950">เน้นคาบตามเงื่อนไขที่ใช้จัดตาราง</legend>
+        <legend class="text-sm font-semibold text-emerald-950">{{ tr('เน้นคาบตามเงื่อนไขที่ใช้จัดตาราง', 'Highlight lessons by enabled rules') }}</legend>
         <div class="mt-2 flex flex-wrap gap-2">
           <label v-for="[code, title] in enabledRules" :key="code" class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm" :class="filters.includes(code) ? 'border-emerald-700 bg-emerald-100' : 'border-emerald-200 bg-white'">
             <input v-model="filters" type="checkbox" :value="code" class="accent-emerald-700" />{{ code }} · {{ title }}
           </label>
         </div>
-        <p v-if="filters.length" role="status" class="mt-2 text-sm">คาบที่เกี่ยวข้อง {{ matchingPeriods }} จาก {{ selectedRows.length }} คาบในมุมมองนี้</p>
+        <p v-if="filters.length" role="status" class="mt-2 text-sm">{{ tr(`คาบที่เกี่ยวข้อง ${matchingPeriods} จาก ${selectedRows.length} คาบในมุมมองนี้`, `${matchingPeriods} of ${selectedRows.length} periods match in this view`) }}</p>
       </fieldset>
     </div>
 
     <div v-if="canEdit && editMode && !activeBlock" class="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-primary-900" role="status">
-      แตะเลือกคาบเรียนที่ต้องการย้าย แล้วแตะช่องสีเขียวเพื่อวาง (หรือลากคาบไปวางได้ทันที)
+      {{ tr('แตะเลือกคาบเรียนที่ต้องการย้าย แล้วแตะช่องสีเขียวเพื่อวาง (หรือลากคาบไปวางได้ทันที)', 'Tap a lesson to select it, then tap a green destination slot (or drag directly).') }}
     </div>
 
     <div v-if="activeBlock && !draggingBlock" class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm" aria-live="polite">
       <div>
         <p class="font-semibold text-primary-900">
-          กำลังเลือกย้าย: {{ activeBlock.subject_id }} · {{ nameOf.subject[activeBlock.subject_id] ?? '' }} ({{ activeBlock.group_id }}, {{ activeBlock.length }} คาบ)
+          {{ tr('กำลังเลือกย้าย:', 'Selected to move:') }} {{ activeBlock.subject_id }} · {{ nameOf.subject[activeBlock.subject_id] ?? '' }} ({{ activeBlock.group_id }}, {{ activeBlock.length }} {{ tr('คาบ', 'periods') }})
         </p>
         <p class="text-slate-700">
-          <span v-if="loadingDestinations">กำลังตรวจสอบช่องว่างที่ย้ายลงได้…</span>
-          <span v-else-if="movableDestinations.length">พบช่องว่างที่ย้ายลงได้ {{ movableDestinations.length }} ตำแหน่ง — คลิกช่องสีเขียวเพื่อย้าย หรือคลิกช่องสีแดงเพื่อดูเหตุผล</span>
-          <span v-else>ไม่พบช่องว่างอื่นที่ย้ายลงได้โดยไม่ขัดเงื่อนไข (คลิกช่องสีแดงเพื่อดูสาเหตุ)</span>
+          <span v-if="loadingDestinations">{{ tr('กำลังตรวจสอบช่องว่างที่ย้ายลงได้…', 'Checking valid destinations…') }}</span>
+          <span v-else-if="movableDestinations.length">{{ tr(`พบช่องว่างที่ย้ายลงได้ ${movableDestinations.length} ตำแหน่ง — คลิกช่องสีเขียวเพื่อย้าย หรือคลิกช่องสีแดงเพื่อดูเหตุผล`, `${movableDestinations.length} valid destination(s) found — click a green slot to move or a red slot for conflict details`) }}</span>
+          <span v-else>{{ tr('ไม่พบช่องว่างอื่นที่ย้ายลงได้โดยไม่ขัดเงื่อนไข (คลิกช่องสีแดงเพื่อดูสาเหตุ)', 'No other valid slots available (click a red slot to inspect the conflict)') }}</span>
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <select
           v-if="roomOptionsForActive.length > 1"
           v-model="preferredRoomId"
-          aria-label="เลือกห้องปลายทาง"
+          :aria-label="tr('เลือกห้องปลายทาง', 'Target room')"
           class="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
         >
-          <option value="">ห้องอัตโนมัติ (แนะนำ)</option>
+          <option value="">{{ tr('ห้องอัตโนมัติ (แนะนำ)', 'Auto room (recommended)') }}</option>
           <option v-for="rm in roomOptionsForActive" :key="rm.room_id" :value="rm.room_id">
             {{ rm.room_id }} · {{ rm.room_name }} ({{ rm.room_type }})
           </option>
         </select>
-        <button type="button" class="btn-ghost !px-3 !py-1.5 text-sm" @click="clearSelection">ยกเลิกการเลือก</button>
+        <button type="button" class="btn-ghost !px-3 !py-1.5 text-sm" @click="clearSelection">{{ tr('ยกเลิกการเลือก', 'Cancel Selection') }}</button>
       </div>
     </div>
 
-    <p v-if="mutating" class="mt-2 text-sm font-semibold text-primary-700" role="status">กำลังบันทึกการแก้ไขตาราง…</p>
+    <p v-if="mutating" class="mt-2 text-sm font-semibold text-primary-700" role="status">{{ tr('กำลังบันทึกการแก้ไขตาราง…', 'Saving timetable edit…') }}</p>
     <p v-if="editNotice" class="mt-2 flex items-center justify-between gap-2 rounded-lg bg-green-50 px-3 py-2 text-sm text-green-800" role="status">
       <span>{{ editNotice }}</span>
-      <button type="button" class="rounded p-0.5 hover:bg-green-100" aria-label="ปิดข้อความแจ้งเตือน" @click="editNotice = ''"><X class="h-4 w-4" /></button>
+      <button type="button" class="rounded p-0.5 hover:bg-green-100" :aria-label="tr('ปิดข้อความแจ้งเตือน', 'Dismiss notice')" @click="editNotice = ''"><X class="h-4 w-4" /></button>
     </p>
     <p v-if="blockedMessage" class="mt-2 flex items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status">
       <span>{{ blockedMessage }}</span>
-      <button type="button" class="rounded p-0.5 hover:bg-amber-100" aria-label="ปิดข้อความ" @click="blockedMessage = ''"><X class="h-4 w-4" /></button>
+      <button type="button" class="rounded p-0.5 hover:bg-amber-100" :aria-label="tr('ปิดข้อความ', 'Dismiss message')" @click="blockedMessage = ''"><X class="h-4 w-4" /></button>
     </p>
-    <ActionModal v-if="editError" error>{{ editError }}</ActionModal>
+    <ActionModal v-if="editError" error @close="editError = ''">{{ editError }}</ActionModal>
     </section>
-    <ActionModal v-if="imageError" error>{{ imageError }}</ActionModal>
+    <ActionModal v-if="imageError" error @close="imageError = ''">{{ imageError }}</ActionModal>
 
-    <div v-if="selected && slots.length" ref="grid" class="mt-4 overflow-auto border border-slate-200 bg-white">
+    <div v-if="selected && slots.length" ref="grid" class="mt-4 overflow-auto border border-slate-200 bg-white" :class="{ 'capturing-png': savingImage }">
       <TimetableGrid
         :rows="selectedRows"
         :slots="slots"
@@ -832,19 +870,19 @@ onBeforeUnmount(() => destinationsController?.abort())
     </div>
 
     <details v-if="metrics.teachers.size && teachingSlots.size" class="card mt-4" :open="mode === 'teacher'">
-      <summary class="cursor-pointer font-semibold">ภาระงานครู</summary>
+      <summary class="cursor-pointer font-semibold">{{ tr('ภาระงานครู', 'Teacher Workloads') }}</summary>
       <ul class="mt-2 divide-y divide-slate-200">
         <li v-for="[id, count] in metrics.teachers" :key="id" class="flex justify-between gap-4 py-2" :class="{ 'font-semibold': mode === 'teacher' && selected === id }">
-          <span>{{ id }} · {{ nameOf.teacher[id] }}</span><span class="shrink-0 tabular-nums">{{ count }} คาบ/สัปดาห์</span>
+          <span>{{ id }} · {{ nameOf.teacher[id] }}</span><span class="shrink-0 tabular-nums">{{ count }} {{ tr('คาบ/สัปดาห์', 'periods/wk') }}</span>
         </li>
       </ul>
     </details>
     <details v-if="metrics.rooms.size && teachingSlots.size" class="card mt-4" :open="mode === 'room'">
-      <summary class="cursor-pointer font-semibold">การใช้ห้อง</summary>
-      <p class="mt-2 text-sm text-slate-600">คิดจากจำนวนคาบที่ห้องถูกใช้ หารด้วยคาบสอนทั้งหมดในสัปดาห์</p>
+      <summary class="cursor-pointer font-semibold">{{ tr('การใช้ห้อง', 'Room Utilization') }}</summary>
+      <p class="mt-2 text-sm text-slate-600">{{ tr('คิดจากจำนวนคาบที่ห้องถูกใช้ หารด้วยคาบสอนทั้งหมดในสัปดาห์', 'Calculated from occupied periods divided by total weekly teaching slots') }}</p>
       <ul class="mt-2 divide-y divide-slate-200">
         <li v-for="[id, used] in metrics.rooms" :key="id" class="flex justify-between gap-4 py-2" :class="{ 'font-semibold': mode === 'room' && selected === id }">
-          <span>{{ id }} · {{ nameOf.room[id] }}</span><span class="shrink-0 tabular-nums">{{ used.size }}/{{ teachingSlots.size }} คาบ · {{ (100 * used.size / teachingSlots.size).toFixed(1) }}%</span>
+          <span>{{ id }} · {{ nameOf.room[id] }}</span><span class="shrink-0 tabular-nums">{{ used.size }}/{{ teachingSlots.size }} {{ tr('คาบ', 'slots') }} · {{ (100 * used.size / teachingSlots.size).toFixed(1) }}%</span>
         </li>
       </ul>
     </details>
@@ -858,15 +896,15 @@ onBeforeUnmount(() => destinationsController?.abort())
       :class="hoverDest ? 'border-emerald-600 bg-emerald-50 text-emerald-950' : hoverSwapBlockId ? 'border-sky-600 bg-sky-50 text-sky-950' : 'border-slate-300 bg-white text-slate-800'"
       :style="{ left: `${dragPos.x + 14}px`, top: `${dragPos.y + 14}px` }"
     >
-      <div>{{ draggingBlock.subject_id }} · {{ draggingBlock.length }} คาบ</div>
-      <div v-if="hoverDest" class="text-emerald-700">ปล่อยเพื่อวางที่ {{ dayLabel(hoverDest.day) }} คาบ {{ formatPeriods(hoverDest.periods) }}</div>
-      <div v-else-if="hoverSwapBlockId" class="flex items-center gap-1 text-sky-700"><ArrowLeftRight class="h-3.5 w-3.5" />ปล่อยเพื่อสลับคาบ</div>
-      <div v-else-if="loadingDestinations" class="text-slate-500">กำลังหาช่องว่าง…</div>
-      <div v-else class="text-slate-500">ลากไปวางในช่องสีเขียว</div>
+      <div>{{ draggingBlock.subject_id }} · {{ draggingBlock.length }} {{ tr('คาบ', 'periods') }}</div>
+      <div v-if="hoverDest" class="text-emerald-700">{{ tr(`ปล่อยเพื่อวางที่ ${dayLabel(hoverDest.day)} คาบ ${formatPeriods(hoverDest.periods)}`, `Drop on ${dayLabel(hoverDest.day)} P${formatPeriods(hoverDest.periods)}`) }}</div>
+      <div v-else-if="hoverSwapBlockId" class="flex items-center gap-1 text-sky-700"><ArrowLeftRight class="h-3.5 w-3.5" />{{ tr('ปล่อยเพื่อสลับคาบ', 'Drop to swap blocks') }}</div>
+      <div v-else-if="loadingDestinations" class="text-slate-500">{{ tr('กำลังหาช่องว่าง…', 'Finding valid slots…') }}</div>
+      <div v-else class="text-slate-500">{{ tr('ลากไปวางในช่องสีเขียว', 'Drag onto a green slot') }}</div>
     </div>
   </Teleport>
 
-  <!-- หน้าต่างรายละเอียดคาบเรียน + เปลี่ยนห้อง / แยก / รวม -->
+  <!-- หน้าต่างรายละเอียดคาบเรียน + แยกคาบ -->
   <dialog
     ref="detailDialog"
     aria-labelledby="lesson-detail-title"
@@ -880,41 +918,39 @@ onBeforeUnmount(() => destinationsController?.abort())
           <h2 id="lesson-detail-title" class="text-xl font-bold">{{ detailInfo.subjectId }}</h2>
           <p v-if="detailInfo.subjectName" class="text-slate-600">{{ detailInfo.subjectName }}</p>
         </div>
-        <button ref="detailCloseBtn" type="button" class="btn-ghost !px-3 !py-1.5" @click="closeDetailDialog">ปิด</button>
+        <button ref="detailCloseBtn" type="button" class="btn-ghost !px-3 !py-1.5" @click="closeDetailDialog">{{ tr('ปิด', 'Close') }}</button>
       </div>
 
       <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 rounded-xl bg-slate-50 p-3.5 text-sm">
-        <dt class="font-semibold text-slate-500">กลุ่มเรียน</dt>
-        <dd>{{ detailInfo.groupName || '—' }}<span v-if="detailInfo.studentCount != null"> ({{ detailInfo.studentCount }} คน)</span></dd>
+        <dt class="font-semibold text-slate-500">{{ tr('กลุ่มเรียน', 'Class Group') }}</dt>
+        <dd>{{ detailInfo.groupName || '—' }}<span v-if="detailInfo.studentCount != null"> ({{ detailInfo.studentCount }} {{ tr('คน', 'students') }})</span></dd>
 
-        <dt class="font-semibold text-slate-500">ครูผู้สอน</dt>
+        <dt class="font-semibold text-slate-500">{{ tr('ครูผู้สอน', 'Teacher') }}</dt>
         <dd>{{ detailInfo.teacherName || '—' }}</dd>
 
-        <dt class="font-semibold text-slate-500">ห้องเรียน</dt>
-        <dd>{{ detailInfo.roomName || '—' }}<span v-if="detailInfo.roomCapacity != null"> (จุ {{ detailInfo.roomCapacity }})</span></dd>
+        <dt class="font-semibold text-slate-500">{{ tr('ห้องเรียน', 'Room') }}</dt>
+        <dd>{{ detailInfo.roomName || '—' }}<span v-if="detailInfo.roomCapacity != null"> ({{ tr('จุ', 'cap') }} {{ detailInfo.roomCapacity }})</span></dd>
 
-        <dt class="font-semibold text-slate-500">วันและเวลา</dt>
+        <dt class="font-semibold text-slate-500">{{ tr('วันและเวลา', 'Schedule') }}</dt>
         <dd>
-          วัน{{ dayLabel(detailInfo.day) }} คาบ {{ formatPeriods(detailInfo.periods) }}
+          {{ dayLongLabel(detailInfo.day) }} {{ tr('คาบ', 'P') }} {{ formatPeriods(detailInfo.periods) }}
           <span v-if="detailInfo.start && detailInfo.end"> ({{ detailInfo.start }}–{{ detailInfo.end }})</span>
-          · {{ detailInfo.length }} คาบ
+          · {{ detailInfo.length }} {{ tr('คาบ', 'periods') }}
         </dd>
       </dl>
 
       <div v-if="splitOptions.length" class="space-y-3 border-t border-slate-200 pt-3">
         <div class="rounded-xl border border-slate-200 p-3">
-          <p class="flex items-center gap-1.5 text-sm font-semibold"><Split class="h-4 w-4" />แยกคาบเรียน</p>
+          <p class="flex items-center gap-1.5 text-sm font-semibold"><Split class="h-4 w-4" />{{ tr('แยกคาบเรียน', 'Split Block') }}</p>
           <div class="mt-2 flex flex-wrap gap-2">
             <button v-for="opt in splitOptions" :key="opt.splitAt" type="button" class="btn-ghost !px-3 !py-1.5 text-sm" :disabled="mutating" @click="splitDetailBlock(opt.splitAt)">
-              แยกเป็น {{ opt.label }}
+              {{ tr('แยกเป็น', 'Split into') }} {{ opt.label }}
             </button>
           </div>
         </div>
-
-
       </div>
 
-      <ActionModal v-if="detailError" error>{{ detailError }}</ActionModal>
+      <ActionModal v-if="detailError" error @close="detailError = ''">{{ detailError }}</ActionModal>
     </div>
   </dialog>
   </div>

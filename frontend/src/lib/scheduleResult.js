@@ -1,6 +1,7 @@
 import { readonly, shallowRef } from 'vue'
 import { COLS } from './checkSchedule'
 import { useAuth } from '../stores/auth'
+import { tr } from './preferences'
 
 const STORAGE_KEY = 'ai60-schedule-v1'
 function restoreSchedule() {
@@ -42,7 +43,7 @@ const RULE_IDS = { A: 'room.type_match', B: 'teacher.leader_meeting', C: 'class.
 function normalizeRows(rows) {
   if (!Array.isArray(rows) || !rows.length || rows.some((row) =>
     !row || COLS.some((key) => !['string', 'number'].includes(typeof row[key]) || String(row[key]).trim() === '')
-  )) throw new Error('API ส่งผลตารางไม่ครบ 5 ฟิลด์ หรือไม่มีคาบเรียน')
+  )) throw new Error(tr('API ส่งผลตารางไม่ครบ 5 ฟิลด์ หรือไม่มีคาบเรียน', 'API returned incomplete timetable rows'))
   return rows.map((row) => {
     const clean = Object.fromEntries(COLS.map((key) => [key, String(row[key]).trim()]))
     if (row.event_id != null && String(row.event_id).trim() !== '') clean.event_id = String(row.event_id).trim()

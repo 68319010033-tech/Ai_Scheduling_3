@@ -1,9 +1,11 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
-import { LayoutDashboard, Upload, ShieldCheck, Cpu, CalendarDays, Download, Menu, X, CalendarClock, LogOut } from 'lucide-vue-next'
+import { LayoutDashboard, Upload, ShieldCheck, Cpu, CalendarDays, Download, Menu, X, CalendarClock, LogOut, Moon, Sun, Languages } from 'lucide-vue-next'
 import { useAuth } from './stores/auth'
 import { clearScheduleResult, scheduleResult } from './lib/scheduleResult'
+import { isDark, lang, toggleLang, toggleTheme, tr } from './lib/preferences'
+import PreferenceControls from './components/PreferenceControls.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -23,18 +25,18 @@ async function logout() {
   signingOut.value = true
   signOutError.value = ''
   try { await auth.logout() }
-  catch (error) { signOutError.value = `ออกจากระบบไม่ได้ · ${error.message}` }
+  catch (error) { signOutError.value = `${tr('ออกจากระบบไม่ได้', 'Could not sign out')} · ${error.message}` }
   finally { signingOut.value = false }
 }
 
-const steps = [
-  { to: '/', label: 'ภาพรวม', icon: LayoutDashboard },
-  { to: '/upload', label: 'นำเข้าข้อมูล', icon: Upload },
-  { to: '/validate', label: 'ตรวจสอบข้อมูล', icon: ShieldCheck },
-  { to: '/generate', label: 'จัดตาราง', icon: Cpu },
-  { to: '/timetable', label: 'ตารางเรียน', icon: CalendarDays },
-  { to: '/export', label: 'ส่งออก', icon: Download },
-]
+const steps = computed(() => [
+  { to: '/', label: tr('ภาพรวม', 'Dashboard'), icon: LayoutDashboard },
+  { to: '/upload', label: tr('นำเข้าข้อมูล', 'Upload'), icon: Upload },
+  { to: '/validate', label: tr('ตรวจสอบข้อมูล', 'Validate'), icon: ShieldCheck },
+  { to: '/generate', label: tr('จัดตาราง', 'Generate'), icon: Cpu },
+  { to: '/timetable', label: tr('ตารางเรียน', 'Timetable'), icon: CalendarDays },
+  { to: '/export', label: tr('ส่งออก', 'Export'), icon: Download },
+])
 </script>
 
 <template>
@@ -45,24 +47,48 @@ const steps = [
       <span class="sidebar-logo"><CalendarClock class="size-6 shrink-0" /></span>
       <div class="whitespace-nowrap opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">
         <p class="text-sm font-bold text-white">AI Scheduling</p>
-        <p class="text-[11px] text-emerald-200/80">ระบบจัดตารางเรียน</p>
+        <p class="text-[11px] text-emerald-200/80">{{ tr('ระบบจัดตารางเรียน', 'Timetable Scheduler') }}</p>
       </div>
     </div>
     <div class="mx-4 border-t border-white/10"></div>
-    <nav class="flex-1 space-y-2 px-4 py-5" aria-label="ขั้นตอนการทำงาน">
+    <nav class="flex-1 space-y-2 px-4 py-5" :aria-label="tr('ขั้นตอนการทำงาน', 'Workflow steps')">
       <RouterLink v-for="s in steps" :key="s.to" :to="s.to" :title="s.label" class="sidebar-link" exact-active-class="sidebar-active">
         <component :is="s.icon" class="size-5 shrink-0" />
         <span class="whitespace-nowrap opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">{{ s.label }}</span>
       </RouterLink>
     </nav>
     <div class="mx-4 border-t border-white/10"></div>
-    <button type="button" class="sidebar-link m-4" :disabled="signingOut" aria-label="ออกจากระบบ" title="ออกจากระบบ" @click="logout">
-      <LogOut class="size-5 shrink-0" /><span class="whitespace-nowrap opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">ออกจากระบบ</span>
-    </button>
+    <div class="space-y-1 px-4 py-3">
+      <button
+        type="button"
+        class="sidebar-link w-full"
+        :aria-label="tr('สลับภาษาไทย/อังกฤษ', 'Switch Thai/English language')"
+        :title="lang === 'en' ? 'Language: English (click for Thai)' : 'ภาษา: ไทย (คลิกเพื่อเปลี่ยนเป็นอังกฤษ)'"
+        @click="toggleLang"
+      >
+        <Languages class="size-5 shrink-0" />
+        <span class="whitespace-nowrap opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">{{ lang === 'en' ? 'Language: EN' : 'ภาษา: ไทย' }}</span>
+      </button>
+      <button
+        type="button"
+        class="sidebar-link w-full"
+        :aria-pressed="isDark"
+        :aria-label="isDark ? tr('เปลี่ยนเป็นโหมดสว่าง', 'Switch to light mode') : tr('เปลี่ยนเป็นโหมดมืด', 'Switch to dark mode')"
+        :title="isDark ? tr('โหมดสว่าง', 'Light mode') : tr('โหมดมืด', 'Dark mode')"
+        @click="toggleTheme"
+      >
+        <Sun v-if="isDark" class="size-5 shrink-0" />
+        <Moon v-else class="size-5 shrink-0" />
+        <span class="whitespace-nowrap opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">{{ isDark ? tr('โหมดสว่าง', 'Light Mode') : tr('โหมดมืด', 'Dark Mode') }}</span>
+      </button>
+      <button type="button" class="sidebar-link w-full" :disabled="signingOut" :aria-label="tr('ออกจากระบบ', 'Sign out')" :title="tr('ออกจากระบบ', 'Sign out')" @click="logout">
+        <LogOut class="size-5 shrink-0" /><span class="whitespace-nowrap opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">{{ tr('ออกจากระบบ', 'Sign out') }}</span>
+      </button>
+    </div>
   </aside>
 
   <header class="sidebar-surface fixed inset-x-0 top-0 z-30 flex h-14 items-center gap-3 px-4 shadow-md md:hidden">
-    <button class="rounded-lg p-2 text-white hover:bg-white/10" aria-label="เปิดเมนู" :aria-expanded="open" @click="open = true"><Menu class="h-5 w-5" /></button>
+    <button class="rounded-lg p-2 text-white hover:bg-white/10" :aria-label="tr('เปิดเมนู', 'Open menu')" :aria-expanded="open" @click="open = true"><Menu class="h-5 w-5" /></button>
     <span class="font-bold text-white">AI Scheduling</span>
   </header>
   <div v-if="open" class="fixed inset-0 z-40 md:hidden" @keydown.esc="open = false">
@@ -70,26 +96,27 @@ const steps = [
     <div class="sidebar-surface absolute inset-y-0 left-0 flex w-[85vw] max-w-xs flex-col p-4 shadow-xl">
       <div class="mb-5 flex items-center gap-3 border-b border-white/10 pb-4">
         <span class="sidebar-logo"><CalendarClock class="size-6" /></span>
-        <div class="min-w-0 flex-1"><p class="font-bold text-white">AI Scheduling</p><p class="text-xs text-emerald-200/80">ระบบจัดตารางเรียน</p></div>
-        <button class="rounded-lg p-2 text-white hover:bg-white/10" aria-label="ปิดเมนู" @click="open = false"><X class="h-5 w-5" /></button>
+        <div class="min-w-0 flex-1"><p class="font-bold text-white">AI Scheduling</p><p class="text-xs text-emerald-200/80">{{ tr('ระบบจัดตารางเรียน', 'Timetable Scheduler') }}</p></div>
+        <button class="rounded-lg p-2 text-white hover:bg-white/10" :aria-label="tr('ปิดเมนู', 'Close menu')" @click="open = false"><X class="h-5 w-5" /></button>
       </div>
-      <nav class="flex-1 space-y-2" aria-label="ขั้นตอนการทำงาน">
+      <nav class="flex-1 space-y-2" :aria-label="tr('ขั้นตอนการทำงาน', 'Workflow steps')">
         <RouterLink v-for="s in steps" :key="s.to" :to="s.to" class="sidebar-link" exact-active-class="sidebar-active">
           <component :is="s.icon" class="h-5 w-5" />{{ s.label }}
         </RouterLink>
       </nav>
-      <div class="border-t border-white/10 pt-4">
-        <button type="button" class="sidebar-link w-full" :disabled="signingOut" @click="logout"><LogOut class="size-5" />ออกจากระบบ</button>
+      <div class="space-y-3 border-t border-white/10 pt-4">
+        <PreferenceControls variant="sidebar" />
+        <button type="button" class="sidebar-link w-full" :disabled="signingOut" @click="logout"><LogOut class="size-5" />{{ tr('ออกจากระบบ', 'Sign out') }}</button>
       </div>
     </div>
   </div>
 
   <main class="px-4 pb-10 pt-20 md:pl-[100px] md:pr-8 md:pt-8">
-    <ActionModal v-if="signOutError" error>{{ signOutError }}</ActionModal>
+    <ActionModal v-if="signOutError" error @close="signOutError = ''">{{ signOutError }}</ActionModal>
     <RouterView />
   </main>
   </template>
-  <p v-else role="status" class="p-6 text-slate-600">กำลังตรวจสอบการเข้าสู่ระบบ…</p>
+  <p v-else role="status" class="p-6 text-slate-600">{{ tr('กำลังตรวจสอบการเข้าสู่ระบบ…', 'Checking sign-in status…') }}</p>
 </template>
 
 <style scoped>

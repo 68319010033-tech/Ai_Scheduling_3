@@ -2,7 +2,7 @@ let sdkPromise
 let activeClient
 let handleCredential
 
-export async function renderGoogleButton(element, clientId, callback) {
+export async function renderGoogleButton(element, clientId, callback, options = {}) {
   if (!window.google?.accounts?.id) {
     sdkPromise ??= new Promise((resolve, reject) => {
       const script = document.createElement('script')
@@ -12,7 +12,7 @@ export async function renderGoogleButton(element, clientId, callback) {
       script.onerror = () => {
         script.remove()
         sdkPromise = null
-        reject(new Error('โหลดปุ่ม Google ไม่สำเร็จ'))
+        reject(new Error(options.locale === 'en' ? 'Failed to load Google button' : 'โหลดปุ่ม Google ไม่สำเร็จ'))
       }
       document.head.append(script)
     })
@@ -20,7 +20,7 @@ export async function renderGoogleButton(element, clientId, callback) {
   }
   if (!element.isConnected) return
   const identity = window.google?.accounts?.id
-  if (!identity) throw new Error('โหลดปุ่ม Google ไม่สำเร็จ')
+  if (!identity) throw new Error(options.locale === 'en' ? 'Failed to load Google button' : 'โหลดปุ่ม Google ไม่สำเร็จ')
   if (activeClient !== clientId) {
     identity.initialize({
       client_id: clientId,
@@ -30,8 +30,12 @@ export async function renderGoogleButton(element, clientId, callback) {
     activeClient = clientId
   }
   handleCredential = callback
+  element.innerHTML = ''
   identity.renderButton(element, {
-    theme: 'outline', size: 'large', text: 'continue_with', locale: 'th',
+    theme: options.dark ? 'filled_black' : 'outline',
+    size: 'large',
+    text: 'continue_with',
+    locale: options.locale === 'en' ? 'en' : 'th',
     width: Math.min(400, Math.floor(element.clientWidth)),
   })
 }

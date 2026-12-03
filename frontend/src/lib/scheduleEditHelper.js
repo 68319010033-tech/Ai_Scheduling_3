@@ -1,9 +1,11 @@
-// ฟังก์ชันช่วยจัดกลุ่มบล็อก หาเป้าหมายการวาง และอธิบายสาเหตุที่ลงช่องว่างไม่ได้
-
-const DAY_LABELS = { Mon: 'จันทร์', Tue: 'อังคาร', Wed: 'พุธ', Thu: 'พฤหัสบดี', Fri: 'ศุกร์' }
+import { dayFullName, dayName, tr } from './preferences'
 
 export function dayLabel(day) {
-  return DAY_LABELS[day] ?? day
+  return dayName(day)
+}
+
+export function dayLongLabel(day) {
+  return dayFullName(day)
 }
 
 /**
@@ -87,7 +89,7 @@ export function pickRoomForDestination(destination, { mode, selectedEntity, pref
 }
 
 /**
- * อธิบายเหตุผลภาษาไทยว่าเหตุใดช่องว่าง (day, period) จึงรับบล็อกที่กำลังย้ายไม่ได้
+ * อธิบายเหตุผลว่าเหตุใดช่องว่าง (day, period) จึงรับบล็อกที่กำลังย้ายไม่ได้ (รองรับไทย/อังกฤษ)
  */
 export function explainBlockedSlot({ block, day, period, rows, tables, rules }) {
   if (!block) return ''
@@ -105,10 +107,16 @@ export function explainBlockedSlot({ block, day, period, rows, tables, rules }) 
     const p = startP + offset
     const ts = byDayPeriod.get(`${day}|${p}`)
     if (!ts) {
-      return `คาบต่อเนื่องไม่พอ: บล็อกนี้ยาว ${length} คาบ ไม่สามารถเริ่มที่${dayLabel(day)} คาบ ${startP} ได้`
+      return tr(
+        `คาบต่อเนื่องไม่พอ: บล็อกนี้ยาว ${length} คาบ ไม่สามารถเริ่มที่${dayLabel(day)} คาบ ${startP} ได้`,
+        `Insufficient contiguous periods: a ${length}-period block cannot start on ${dayLabel(day)} period ${startP}`
+      )
     }
     if (Number(ts.period) === 5) {
-      return `H2 คาบพักกลางวัน: บล็อกยาว ${length} คาบจะชนหรือข้ามคาบ 5 (12:00–13:00 น.)`
+      return tr(
+        `H2 คาบพักกลางวัน: บล็อกยาว ${length} คาบจะชนหรือข้ามคาบ 5 (12:00–13:00 น.)`,
+        `H2 Lunch Break: a ${length}-period block would hit or cross period 5 (12:00–13:00)`
+      )
     }
     windowSlots.push(ts)
   }
@@ -116,7 +124,10 @@ export function explainBlockedSlot({ block, day, period, rows, tables, rules }) 
   if (rules?.D && block.subject_id === 'ACT01') {
     const desc = windowSlots.map((s) => `${s.day}:P${Number(s.period)}`).join(',')
     if (desc !== 'Wed:P8,Wed:P9') {
-      return 'เงื่อนไข D (กิจกรรม): วิชา ACT01 ต้องจัดในวันพุธ คาบ 8–9 ต่อเนื่องเท่านั้น'
+      return tr(
+        'เงื่อนไข D (กิจกรรม): วิชา ACT01 ต้องจัดในวันพุธ คาบ 8–9 ต่อเนื่องเท่านั้น',
+        'Rule D (Activity): ACT01 must be scheduled consecutively on Wed periods 8–9'
+      )
     }
   }
 
@@ -124,11 +135,13 @@ export function explainBlockedSlot({ block, day, period, rows, tables, rules }) 
   const teacherLabel = teacher?.teacher_name ? `${block.teacher_id} (${teacher.teacher_name})` : block.teacher_id
   if (rules?.B && teacher?.role === 'Leader') {
     if (windowSlots.some((s) => s.day === 'Tue' && Number(s.period) === 8)) {
-      return `เงื่อนไข B (ประชุมหัวหน้า): ครู ${teacherLabel} มีประชุมวันอังคาร คาบ 8`
+      return tr(
+        `เงื่อนไข B (ประชุมหัวหน้า): ครู ${teacherLabel} มีประชุมวันอังคาร คาบ 8`,
+        `Rule B (Leader Meeting): Teacher ${teacherLabel} is blocked on Tue period 8`
+      )
     }
   }
 
-  // กรองแถวอื่นที่ไม่ใช่บล็อกที่กำลังย้าย
   const currentSlotSet = new Set((block.timeslot_ids ?? []).map(String))
   const otherRows = rows.filter((r) => {
     if (block.event_id && r.event_id) return String(r.event_id) !== String(block.event_id)
@@ -144,22 +157,29 @@ export function explainBlockedSlot({ block, day, period, rows, tables, rules }) 
     const tsid = String(ts.timeslot_id)
     const gConflict = otherRows.find((r) => String(r.group_id) === String(block.group_id) && String(r.timeslot_id) === tsid)
     if (gConflict) {
-      return `H3 กลุ่มเรียนชน: กลุ่ม ${block.group_id} เรียนวิชา ${gConflict.subject_id} (ครู ${gConflict.teacher_id}, ห้อง ${gConflict.room_id}) อยู่แล้วใน${dayLabel(day)} คาบ ${ts.period}`
+      return tr(
+        `H3 กลุ่มเรียนชน: กลุ่ม ${block.group_id} เรียนวิชา ${gConflict.subject_id} (ครู ${gConflict.teacher_id}, ห้อง ${gConflict.room_id}) อยู่แล้วใน${dayLabel(day)} คาบ ${ts.period}`,
+        `H3 Group Conflict: Group ${block.group_id} already has ${gConflict.subject_id} (Teacher ${gConflict.teacher_id}, Room ${gConflict.room_id}) on ${dayLabel(day)} P${ts.period}`
+      )
     }
     const tConflict = otherRows.find((r) => String(r.teacher_id) === String(block.teacher_id) && String(r.timeslot_id) === tsid)
     if (tConflict) {
-      return `H4 ครูสอนชน: ครู ${teacherLabel} สอนกลุ่ม ${tConflict.group_id} วิชา ${tConflict.subject_id} (ห้อง ${tConflict.room_id}) อยู่แล้วใน${dayLabel(day)} คาบ ${ts.period}`
+      return tr(
+        `H4 ครูสอนชน: ครู ${teacherLabel} สอนกลุ่ม ${tConflict.group_id} วิชา ${tConflict.subject_id} (ห้อง ${tConflict.room_id}) อยู่แล้วใน${dayLabel(day)} คาบ ${ts.period}`,
+        `H4 Teacher Conflict: Teacher ${teacherLabel} already teaches ${tConflict.group_id} (${tConflict.subject_id}, Room ${tConflict.room_id}) on ${dayLabel(day)} P${ts.period}`
+      )
     }
   }
 
-  // เช็ก H3 ไม่เกิน 10 คาบต่อวัน
   const daySlotIds = new Set(slots.filter((s) => s.day === day).map((s) => String(s.timeslot_id)))
   const dayLoad = otherRows.filter((r) => String(r.group_id) === String(block.group_id) && daySlotIds.has(String(r.timeslot_id))).length
   if (dayLoad + length > 10) {
-    return `H3 เกิน 10 คาบต่อวัน: กลุ่ม ${block.group_id} มีเรียนวัน${dayLabel(day)}อยู่แล้ว ${dayLoad} คาบ`
+    return tr(
+      `H3 เกิน 10 คาบต่อวัน: กลุ่ม ${block.group_id} มีเรียนวัน${dayLabel(day)}อยู่แล้ว ${dayLoad} คาบ`,
+      `H3 Daily Limit (>10): Group ${block.group_id} already has ${dayLoad} periods on ${dayLabel(day)}`
+    )
   }
 
-  // เช็กห้องที่เข้าเงื่อนไข H7 + เงื่อนไข A และว่างตลอดบล็อก
   const group = groups.get(String(block.group_id))
   const subject = subjects.get(String(block.subject_id))
   const studentCount = Number(group?.student_count ?? 0)
@@ -173,13 +193,23 @@ export function explainBlockedSlot({ block, day, period, rows, tables, rules }) 
     windowIds.every((tsid) => !otherRows.some((r) => String(r.room_id) === String(rm.room_id) && String(r.timeslot_id) === tsid))
   )
   if (!freeRooms.length) {
-    const typeNote = needType ? `ประเภท ${needType} ` : ''
-    return `H5/H7 ไม่มีห้องว่าง: ไม่มีห้อง${typeNote}ที่จุ ${studentCount} คนว่างครบทั้ง ${length} คาบใน${dayLabel(day)} คาบ ${windowSlots.map((s) => s.period).join('–')}`
+    const typeNoteTh = needType ? `ประเภท ${needType} ` : ''
+    const typeNoteEn = needType ? `${needType} ` : ''
+    return tr(
+      `H5/H7 ไม่มีห้องว่าง: ไม่มีห้อง${typeNoteTh}ที่จุ ${studentCount} คนว่างครบทั้ง ${length} คาบใน${dayLabel(day)} คาบ ${formatPeriods(windowSlots.map((s) => s.period))}`,
+      `H5/H7 No Free Room: No eligible ${typeNoteEn}room (cap >= ${studentCount}) is free across all ${length} periods on ${dayLabel(day)} P${formatPeriods(windowSlots.map((s) => s.period))}`
+    )
   }
 
   if (rules?.E && block.subject_id !== 'ACT01' && Number(subject?.practice ?? 0) > 0) {
-    return `เงื่อนไข E (ปฏิบัติต่อเนื่อง): วิชา ${block.subject_id} ต้องอยู่ติดกันเป็นบล็อกเดียวในวันเดียวกัน`
+    return tr(
+      `เงื่อนไข E (ปฏิบัติต่อเนื่อง): วิชา ${block.subject_id} ต้องอยู่ติดกันเป็นบล็อกเดียวในวันเดียวกัน`,
+      `Rule E (Consecutive Practice): ${block.subject_id} must stay in one contiguous block on the same day`
+    )
   }
 
-  return `ไม่สามารถวางใน${dayLabel(day)} คาบ ${windowSlots.map((s) => s.period).join('–')} ได้เนื่องจากขัดเงื่อนไขตารางเรียน`
+  return tr(
+    `ไม่สามารถวางใน${dayLabel(day)} คาบ ${formatPeriods(windowSlots.map((s) => s.period))} ได้เนื่องจากขัดเงื่อนไขตารางเรียน`,
+    `Cannot place on ${dayLabel(day)} P${formatPeriods(windowSlots.map((s) => s.period))} due to timetable constraints`
+  )
 }

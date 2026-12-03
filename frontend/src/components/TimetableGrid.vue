@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount } from 'vue'
+import { dayName, tr } from '../lib/preferences'
 
 const props = defineProps({
   rows: { type: Array, required: true },
@@ -34,11 +35,11 @@ const emit = defineEmits([
   'drag-cancel',
 ])
 
-const DAYS = { Mon: 'จันทร์', Tue: 'อังคาร', Wed: 'พุธ', Thu: 'พฤหัสบดี', Fri: 'ศุกร์' }
+const DAY_CODES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']
 const periods = computed(() => [...new Set(props.slots.map((s) => Number(s.period)))].sort((a, b) => a - b))
 const times = computed(() => periods.value.map((period) => {
   const labels = new Set(props.slots.filter((s) => Number(s.period) === period).map((s) => `${s.start}–${s.end}`))
-  return labels.size === 1 ? labels.values().next().value : 'ตามวัน'
+  return labels.size === 1 ? labels.values().next().value : tr('ตามวัน', 'Varies')
 }))
 
 const timetable = computed(() => {
@@ -51,7 +52,9 @@ const timetable = computed(() => {
     if (!cells.has(key)) cells.set(key, [])
     cells.get(key).push(row)
   }
-  return Object.entries(DAYS).filter(([day]) => props.slots.some((slot) => slot.day === day)).map(([day, label]) => {
+  const variesLabel = tr('ตามวัน', 'Varies')
+  return DAY_CODES.filter((day) => props.slots.some((slot) => slot.day === day)).map((day) => {
+    const label = dayName(day)
     const blocks = []
     const daySlots = new Map(props.slots.filter((slot) => slot.day === day).map((slot) => [Number(slot.period), slot]))
     for (let index = 0; index < periods.value.length; index++) {
@@ -76,7 +79,7 @@ const timetable = computed(() => {
       }
       const startSlot = daySlots.get(period)
       const endSlot = daySlots.get(periods.value[end])
-      const time = times.value.slice(index, end + 1).includes('ตามวัน') && startSlot && endSlot
+      const time = times.value.slice(index, end + 1).includes(variesLabel) && startSlot && endSlot
         ? `${startSlot.start}–${endSlot.end}` : ''
       const eventId = lessons.length === 1 && lessons[0].event_id ? String(lessons[0].event_id) : ''
       blocks.push({
@@ -118,22 +121,6 @@ function blockedReasonFor(block) {
   if (!showMarkers.value || block.period === 5 || block.lessons.length > 0) return ''
   if (props.validCells.has(cellKey(block.day, block.period))) return ''
   return props.blockedReasons[cellKey(block.day, block.period)] || ''
-}
-
-const shortReasons = [
-  ['H2 ', 'ชนพักกลางวัน'],
-  ['H3 กลุ่มเรียนชน', 'กลุ่มเรียนมีคาบอื่น'],
-  ['H3 เกิน', 'เกิน 10 คาบต่อวัน'],
-  ['H4 ', 'ครูติดสอน'],
-  ['H5/H7 ', 'ไม่มีห้องที่ใช้ได้'],
-  ['ห้อง ', 'ห้องที่เลือกไม่ว่าง'],
-  ['คาบต่อเนื่องไม่พอ', 'คาบต่อเนื่องไม่พอ'],
-  ['เงื่อนไข B', 'ครูติดประชุม'],
-  ['เงื่อนไข D', 'กิจกรรมต้องอยู่พุธ คาบ 8–9'],
-  ['เงื่อนไข E', 'คาบปฏิบัติต้องติดกัน'],
-]
-function shortReason(reason) {
-  return shortReasons.find(([prefix]) => reason.startsWith(prefix))?.[1] ?? 'ติดเงื่อนไขตาราง'
 }
 
 function cellClasses(block) {
@@ -197,7 +184,6 @@ function onLessonPointerDown(e, lesson, block) {
   const blockId = lesson.event_id ? String(lesson.event_id) : block.eventId
   if (!props.editable || !blockId) return
   if (e.pointerType === 'mouse' && e.button !== 0) return
-  // บนจอสัมผัส ถ้ายังไม่ได้เปิดโหมดย้ายคาบ ให้เลื่อนตารางและแตะดูรายละเอียดตามปกติ
   if (e.pointerType !== 'mouse' && !props.editMode) return
 
   if (e.pointerType === 'mouse') e.preventDefault()
@@ -299,12 +285,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <table class="timetable-grid" :class="{ 'timetable-formal': formal, 'timetable-dragging': Boolean(draggingBlockId) }" aria-label="ตารางรายสัปดาห์">
+  <table class="timetable-grid" :class="{ 'timetable-formal': formal, 'timetable-dragging': Boolean(draggingBlockId) }" :aria-label="tr('ตารางรายสัปดาห์', 'Weekly timetable')">
     <thead>
       <tr>
-        <th scope="col">วัน / คาบ</th>
+        <th scope="col">{{ tr('วัน / คาบ', 'Day / Period') }}</th>
         <th v-for="(period, index) in periods" :key="period" scope="col">
-          {{ periodsOnly ? `คาบ ${period}` : period }}<span v-if="!periodsOnly" class="grid-time">{{ times[index] }}</span>
+          {{ periodsOnly ? `${tr('คาบ', 'P')} ${period}` : period }}<span v-if="!periodsOnly" class="grid-time">{{ times[index] }}</span>
         </th>
       </tr>
     </thead>
@@ -320,14 +306,14 @@ onBeforeUnmount(() => {
           :data-cell-end-period="block.endPeriod"
           :data-block-id="block.eventId"
           :class="cellClasses(block)"
-          :title="blockedReasonFor(block) || (isValidEmptyCell(block) ? 'วางหรือคลิกเพื่อย้ายคาบมาช่องนี้' : undefined)"
+          :title="blockedReasonFor(block) || (isValidEmptyCell(block) ? tr('วางหรือคลิกเพื่อย้ายคาบมาช่องนี้', 'Drop or click to move lesson here') : undefined)"
           @click="onEmptyCellClick(block)"
           @pointerenter="onEmptyCellHover(block)"
           @pointerleave="onEmptyCellHover(null)"
         >
           <span v-if="!periodsOnly && block.time" class="grid-time">{{ block.time }}</span>
-          <span v-if="leaderMeeting && day === 'Tue' && block.period === 8" class="grid-time">B · เวลาประชุมครูหัวหน้า</span>
-          <span v-if="block.period === 5">พัก</span>
+          <span v-if="leaderMeeting && day === 'Tue' && block.period === 8" class="grid-time">{{ tr('B · เวลาประชุมครูหัวหน้า', 'B · Leader meeting') }}</span>
+          <span v-if="block.period === 5">{{ tr('พัก', 'Break') }}</span>
           <div
             v-for="(lesson, index) in block.lessons"
             :key="lesson.event_id || index"
@@ -336,7 +322,7 @@ onBeforeUnmount(() => {
             :style="cellStyle(lesson.subject_id)"
             role="button"
             tabindex="0"
-            :aria-label="`${lesson.subject_id} ${names[lesson.subject_id] ?? ''} คาบ ${block.period}${block.span > 1 ? ` ถึง ${block.endPeriod}` : ''}`"
+            :aria-label="`${lesson.subject_id} ${names[lesson.subject_id] ?? ''} ${tr('คาบ', 'P')}${block.period}${block.span > 1 ? `–${block.endPeriod}` : ''}`"
             @pointerdown="onLessonPointerDown($event, lesson, block)"
             @click.stop="onLessonClick(lesson, block)"
             @keydown.enter.prevent="onLessonClick(lesson, block)"
@@ -349,10 +335,8 @@ onBeforeUnmount(() => {
             <span class="block">{{ teachers[lesson.teacher_id] || '—' }}</span>
             <span class="block">{{ lesson.room_id || '—' }}</span>
           </div>
-          <span v-if="isValidEmptyCell(block)" class="grid-slot-badge grid-slot-badge-ok" aria-hidden="true">ว่าง</span>
-          <button v-else-if="blockedReasonFor(block)" type="button" class="grid-block-reason" :aria-label="blockedReasonFor(block)" @click.stop="onEmptyCellClick(block)">
-            {{ shortReason(blockedReasonFor(block)) }}
-          </button>
+          <span v-if="isValidEmptyCell(block)" class="grid-slot-badge grid-slot-badge-ok" aria-hidden="true">{{ tr('ว่าง', 'Free') }}</span>
+          <span v-else-if="blockedReasonFor(block)" class="grid-slot-badge grid-slot-badge-no" aria-hidden="true">×</span>
         </td>
       </tr>
     </tbody>
@@ -381,7 +365,7 @@ onBeforeUnmount(() => {
 .grid-slot-blocked { background: #fef2f2 !important; cursor: not-allowed; }
 .grid-slot-badge { display: inline-flex; align-items: center; justify-content: center; font-size: .7rem; font-weight: 700; border-radius: 999px; padding: .05rem .4rem; margin-top: .25rem; }
 .grid-slot-badge-ok { background: #d1fae5; color: #065f46; }
-.grid-block-reason { padding: .35rem; font-weight: 600; color: #991b1b; font-size: .75rem; line-height: 1.35; }
+.grid-slot-badge-no { background: #fee2e2; color: #b91c1c; }
 .timetable-formal { color: #111; }
 .timetable-formal th, .timetable-formal td { border-color: #555; }
 .timetable-formal thead th, .timetable-formal tbody th, .timetable-formal .grid-break { background: #fff; }
