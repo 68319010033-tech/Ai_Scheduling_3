@@ -14,8 +14,8 @@ Vite ส่งต่อ `/api` ไปที่ `http://localhost:3000` ระห
 
 ## จัดตารางและรันซ้ำ
 
-1. นำเข้า CSV ทั้ง 7 ประเภท แล้วแก้ข้อผิดพลาดที่หน้าตรวจสอบข้อมูล
-2. เลือกเงื่อนไข A–E ตามที่จับสลาก 2 ข้อ แล้วเริ่มจัดตาราง
+1. เข้าสู่ระบบหรือสมัครบัญชี นำเข้า CSV ทั้ง 7 ประเภท แล้วแก้ข้อผิดพลาดที่หน้าตรวจสอบข้อมูล
+2. เลือกเงื่อนไข A–E ตามที่จับสลาก 2 ข้อ แล้วเริ่มจัดตาราง หน้าเว็บจะบันทึกชุดข้อมูลบน API ก่อนเริ่มงาน
 3. เมื่อสำเร็จ เปิดหน้าตาราง เลือกมุมมองกลุ่มเรียน ครู หรือห้อง
 4. เปิดหน้าส่งออกเพื่อตรวจ H1–H8 และเงื่อนไขที่ใช้ จากนั้นดาวน์โหลด `output.csv` และ `timetable.xlsx`
 
@@ -34,10 +34,12 @@ Frontend ส่ง `seed: 1` และแสดงค่าที่ API ส่�
 
 | คำขอ | ข้อมูล |
 | --- | --- |
-| `POST /api/solve-jobs` | ส่ง `{ rules, seed, tables }` และ header `Idempotency-Key` รับ `202 { jobId }` โดย `rules` คือค่า boolean ของ A–E และ `tables` คือแถวของ CSV ทั้ง 7 ประเภท |
-| `GET /api/solve-jobs/:id` | รับ `{ status, scheduleId?, solverStatus?, solveMs?, seed?, timeLimitSeconds?, reason?, error?: { message } }` โดย `status` เป็น `queued`, `running`, `succeeded`, `failed` หรือ `cancelled` |
+| `POST /api/auth/login`, `POST /api/auth/register`, `GET /api/auth/me`, `POST /api/auth/refresh`, `POST /api/auth/logout` | เข้าสู่ระบบ สมัครบัญชี ตรวจเซสชัน ต่ออายุ และออกจากระบบผ่านคุกกี้ HTTP-only |
+| `POST /api/datasets/import` | ส่ง `{ mode: "commit", files: [{ type, sourceName, headers, rows }] }` สำหรับ CSV ทั้ง 7 ประเภท รับ `datasetId` และ `version` |
+| `POST /api/solve-jobs` | ส่ง `{ datasetId, datasetVersion, rules, seed }` และ header `Idempotency-Key` รับ `202 { jobId }` โดย `rules` เป็นรหัสเงื่อนไข เช่น `["A","D"]` |
+| `GET /api/solve-jobs/:id` | รับ `{ status, scheduleId?, solverStatus?, elapsedMs?, seed?, diagnosis?, error?: { message } }` โดย `status` เป็น `queued`, `running`, `succeeded`, `failed` หรือ `cancelled` |
 | `POST /api/solve-jobs/:id/cancel` | รับ HTTP 2xx เมื่อรับคำขอยกเลิก จากนั้นอ่านสถานะจาก endpoint งาน |
-| `GET /api/schedules/:id` | รับ `{ rows, rules? }` โดยแต่ละแถวมี `group_id,timeslot_id,subject_id,teacher_id,room_id` และควรส่งรหัสเป็น string เพื่อรักษาเลขศูนย์นำหน้า |
+| `GET /api/schedules/:id` | รับ `{ rows, enabledCodes, rules, validation, lookups }` โดยแต่ละแถวมี `group_id,timeslot_id,subject_id,teacher_id,room_id` ใช้รายงานตรวจและข้อมูลประกอบของตารางนั้นในการส่งออก |
 
 สถานะงานที่สำเร็จต้องส่ง `scheduleId` ส่วน `solverStatus`, เวลา และรายละเอียดผลล้มเหลวใช้ค่าจาก backend ตามที่มี
-ผลจากงานที่เริ่มในเว็บเก็บข้อมูลและเงื่อนไขชุดที่ส่งจริงไว้สำหรับตรวจผลและส่งออกในแท็บนั้น
+ผลจากงานที่เริ่มในเว็บเก็บรายงานตรวจ ข้อมูลประกอบ และเงื่อนไขจากเซิร์ฟเวอร์ไว้เพื่อส่งออกหลังรีเฟรชในแท็บเดิม

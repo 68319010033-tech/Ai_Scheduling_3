@@ -12,7 +12,9 @@ const header = ref([])
 const name = ref('')
 const on = ref({ A: false, B: false, C: false, D: false, E: false })
 const snapshot = ref(null)
-const lockedRules = computed(() => Boolean(snapshot.value && scheduleResult.value?.id && choiceCount.value === 2))
+const serverReport = ref(null)
+const serverTables = ref(null)
+const lockedRules = ref(false)
 const error = ref('')
 const exporting = ref(false)
 const choiceCount = computed(() => Object.values(on.value).filter(Boolean).length)
@@ -22,18 +24,29 @@ watch(scheduleResult, (result) => {
   name.value = result.name
   header.value = COLS
   snapshot.value = result.tables ?? null
+  serverReport.value = result.validation ?? null
+  serverTables.value = result.displayTables ?? null
+  lockedRules.value = Boolean(result.id)
   on.value = Object.fromEntries(Object.keys(on.value).map((id) => [id, result.rules?.[id] === true]))
 }, { immediate: true })
 
 const headerOk = computed(() => header.value.length === COLS.length && COLS.every((c, i) => header.value[i] === c))
-const tables = computed(() => snapshot.value ?? inputTables(store))
-const ready = computed(() => Boolean(snapshot.value) || store.ready)
-const results = computed(() => (rows.value.length && ready.value && headerOk.value ? checkSchedule(rows.value, tables.value, on.value) : []))
+const tables = computed(() => serverTables.value ?? snapshot.value ?? inputTables(store))
+const ready = computed(() => lockedRules.value ? Boolean(serverReport.value) : Boolean(snapshot.value) || store.ready)
+const results = computed(() => {
+  if (!rows.value.length || !ready.value || !headerOk.value) return []
+  if (serverReport.value) return (serverReport.value.rules ?? []).map((rule) => ({
+    id: rule.code, title: rule.nameTh, state: rule.enabled ? (rule.passed ? 'pass' : 'fail') : 'off',
+    count: rule.violations, examples: rule.examples ?? [],
+  }))
+  return checkSchedule(rows.value, tables.value, on.value)
+})
 const failed = computed(() => results.value.filter((r) => r.state === 'fail'))
-const canDownload = computed(() => results.value.length && !failed.value.length && choiceCount.value === 2)
+const canDownload = computed(() => results.value.length > 0 && !failed.value.length && choiceCount.value === 2 && serverReport.value?.valid !== false)
+const canExportExcel = computed(() => canDownload.value && ['timeslot', 'subject', 'student_group'].every((key) => tables.value[key]?.length))
 
 async function exportExcel() {
-  if (!canDownload.value || exporting.value) return
+  if (!canExportExcel.value || exporting.value) return
   exporting.value = true
   error.value = ''
   try { await downloadWorkbook(rows.value, JSON.parse(JSON.stringify(tables.value))) }
@@ -56,6 +69,9 @@ async function pick(e) {
       })
     } else {
       snapshot.value = null
+      serverReport.value = null
+      serverTables.value = null
+      lockedRules.value = false
       header.value = p.columns; rows.value = p.rows; name.value = f.name
     }
   } catch (e) { error.value = `อ่าน CSV ไม่สำเร็จ · ${e.message}` }
@@ -83,8 +99,8 @@ function chooseRule(id, enabled) {
       <label class="btn-ghost cursor-pointer">เลือกไฟล์ output.csv<input type="file" accept=".csv" class="sr-only" @change="pick" /></label>
       <span v-if="name" class="text-sm text-slate-600">{{ name }} · {{ rows.length }} แถว</span>
     </div>
-    <p v-if="!ready" class="mt-2 text-amber-700">ต้องนำเข้าข้อมูลต้นทางครบ 7 ไฟล์และแก้ข้อผิดพลาดก่อน</p>
-    <p v-if="choiceCount !== 2" class="mt-2 text-amber-700">เลือกเงื่อนไขตามที่กรรมการจับสลาก 2 ข้อก่อนส่งออก</p>
+    <p v-if="!ready" class="mt-2 text-amber-700">{{ lockedRules ? 'เซิร์ฟเวอร์ยังไม่ได้ส่งผลการตรวจตาราง' : 'ต้องนำเข้าข้อมูลต้นทางครบ 7 ไฟล์และแก้ข้อผิดพลาดก่อน' }}</p>
+    <p v-if="choiceCount !== 2" class="mt-2 text-amber-700">{{ lockedRules ? 'ตารางนี้จัดด้วยเงื่อนไขพิเศษไม่ครบ 2 ข้อตามโจทย์' : 'เลือกเงื่อนไขตามที่กรรมการจับสลาก 2 ข้อก่อนส่งออก' }}</p>
     <p v-if="name && !headerOk" class="mt-2 rounded-lg bg-red-50 px-3 py-2 text-red-700" role="alert">หัวตารางต้องเป็น {{ COLS.join(',') }} ตามลำดับเท่านั้น (ตอนนี้: {{ header.join(',') }})</p>
   </section>
 
@@ -104,7 +120,7 @@ function chooseRule(id, enabled) {
 
   <div class="mt-4 flex flex-wrap items-center gap-3">
     <button class="btn" :disabled="!canDownload" @click="downloadCsv('output.csv', COLS, rows)">ดาวน์โหลด output.csv</button>
-    <button class="btn-ghost" :disabled="!canDownload || exporting" @click="exportExcel">{{ exporting ? 'กำลังสร้าง Excel…' : 'ดาวน์โหลด Excel' }}</button>
+    <button class="btn-ghost" :disabled="!canExportExcel || exporting" @click="exportExcel">{{ exporting ? 'กำลังสร้าง Excel…' : 'ดาวน์โหลด Excel' }}</button>
     <span v-if="failed.length" class="text-sm text-red-700">แก้รายการที่ไม่ผ่านก่อนส่ง</span>
   </div>
   <p v-if="error" class="mt-2 rounded-lg bg-red-50 px-3 py-2 text-red-700" role="alert">{{ error }}</p>

@@ -1,0 +1,76 @@
+import { defineStore } from 'pinia'
+import { ref } from 'vue'
+
+async function requestJson(path, options) {
+  const response = await fetch(path, { ...options, credentials: 'same-origin' })
+  const data = await response.json().catch(() => null)
+  if (!response.ok) {
+    throw Object.assign(new Error(data?.error?.message ?? `HTTP ${response.status}`), {
+      status: response.status, code: data?.error?.code,
+    })
+  }
+  if (!data) throw new Error('API ไม่ได้ส่งข้อมูล JSON')
+  return data
+}
+
+export const useAuth = defineStore('auth', () => {
+  const user = ref(null)
+  const sessionError = ref('')
+  let initialization, refreshRequest
+  let revision = 0
+
+  function refresh() {
+    if (!refreshRequest) {
+      refreshRequest = requestJson('/api/auth/refresh', { method: 'POST' })
+        .then((data) => { user.value = data.user; revision++ })
+        .catch((error) => { if (error.status === 401) user.value = null; throw error })
+        .finally(() => { refreshRequest = null })
+    }
+    return refreshRequest
+  }
+
+  async function request(path, options) {
+    const sentAt = revision
+    try {
+      return await requestJson(path, options)
+    } catch (error) {
+      if (error.status !== 401 || options?.signal?.aborted) throw error
+      if (sentAt === revision) await refresh()
+      if (!user.value) throw error
+      return requestJson(path, options).catch((retryError) => {
+        if (retryError.status === 401) user.value = null
+        throw retryError
+      })
+    }
+  }
+
+  function initialize() {
+    initialization ??= request('/api/auth/me')
+      .then((data) => { user.value = data.user })
+      .catch((error) => {
+        if (error.status !== 401) sessionError.value = 'ตรวจสอบการเข้าสู่ระบบไม่ได้ กรุณาลองเข้าสู่ระบบอีกครั้ง'
+      })
+    return initialization
+  }
+
+  async function signIn(mode, credentials) {
+    const data = await requestJson(`/api/auth/${mode}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(credentials),
+    })
+    if (!data.user?.id) throw new Error('API ไม่ได้ส่งข้อมูลบัญชี')
+    revision++
+    user.value = data.user
+    sessionError.value = ''
+  }
+
+  async function logout() {
+    if (refreshRequest) await refreshRequest.catch(() => {})
+    await requestJson('/api/auth/logout', { method: 'POST' })
+    revision++
+    user.value = null
+  }
+
+  return { user, sessionError, initialize, signIn, logout, request }
+})

@@ -23,7 +23,7 @@ const imageError = ref('')
 const rows = computed(() => scheduleResult.value?.rows ?? [])
 const sourceName = computed(() => scheduleResult.value?.name ?? '')
 
-const tables = computed(() => scheduleResult.value?.tables ?? inputTables(store))
+const tables = computed(() => scheduleResult.value?.displayTables ?? scheduleResult.value?.tables ?? inputTables(store))
 const T = (t) => tables.value[t] ?? []
 const slots = computed(() => T('timeslot'))
 const nameOf = computed(() => ({
@@ -123,7 +123,7 @@ watch(() => route.query.scheduleId, async (id, _, onCleanup) => {
   loading.value = true
   try {
     const result = await fetchSchedule(id, { signal: controller.signal })
-    if (!controller.signal.aborted) saveScheduleResult({ ...result, id, name: `ตาราง ${id}` })
+    if (!controller.signal.aborted) saveScheduleResult({ ...result, id, name: result.name || `ตาราง ${id}` })
   } catch (e) {
     if (!controller.signal.aborted) error.value = `โหลดตารางไม่สำเร็จ · ${e.message}`
   } finally {
