@@ -1,4 +1,6 @@
 <script setup>
+import { useTemplateRef } from 'vue'
+const confirmation = useTemplateRef('confirmation')
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useDataset } from '../stores/dataset'
 import { useAuth } from '../stores/auth'
@@ -56,10 +58,10 @@ function save() {
   })
 }
 
-function open() {
+async function open() {
   const id = selected.value
   if (!id || pending.value) return
-  if (Object.keys(store.tables).length && !window.confirm('เปิดชุดข้อมูลนี้แทนร่างที่กำลังตรวจอยู่หรือไม่')) return
+  if (Object.keys(store.tables).length && !await confirmation.value.ask('เปิดชุดข้อมูลนี้แทนร่างที่กำลังตรวจอยู่หรือไม่', 'เปิดชุดข้อมูล')) return
   return run('กำลังเปิดชุดข้อมูล…', async () => {
     const detail = await readJson(`/api/datasets/${encodeURIComponent(id)}`, options)
     const { tables, log } = normalizeDraft({ tables: detail.tables, log: detail.cleaningLog })
@@ -70,9 +72,22 @@ function open() {
     notice.value = 'เปิดชุดข้อมูลแล้ว'
   })
 }
+async function removeSelected() {
+  const item = datasets.value.find((dataset) => dataset.id === selected.value)
+  if (!item || pending.value) return
+  if (!await confirmation.value.ask(`ลบชุดข้อมูล “${item.name}” ออกจากรายการที่บันทึกไว้หรือไม่`, 'ลบชุดข้อมูล')) return
+  return run('กำลังลบชุดข้อมูล…', async () => {
+    await readJson(`/api/datasets/${encodeURIComponent(item.id)}`, { ...options, method: 'DELETE' })
+    datasets.value = datasets.value.filter((dataset) => dataset.id !== item.id)
+    if (store.serverSource?.id === item.id) store.serverSource = null
+    selected.value = ''
+    notice.value = 'ลบชุดข้อมูลแล้ว'
+  })
+}
 </script>
 
 <template>
+  <ActionModal ref="confirmation" />
   <section class="card" aria-labelledby="saved-datasets-heading">
     <h2 id="saved-datasets-heading" class="text-lg font-bold">ชุดข้อมูลที่บันทึกไว้</h2>
     <form v-if="store.ready" class="mt-3" @submit.prevent="save">
@@ -90,10 +105,11 @@ function open() {
           <option v-for="item in datasets" :key="item.id" :value="item.id">{{ item.name }} · เวอร์ชัน {{ item.version }}</option>
         </select>
         <button type="button" class="btn-ghost" :disabled="!!pending || !selected" @click="open">เปิดชุดข้อมูล</button>
+        <button type="button" class="btn-ghost text-red-700" :disabled="!!pending || !selected" @click="removeSelected">ลบชุดข้อมูล</button>
       </div>
     </div>
     <p v-else-if="!pending && !error" class="mt-2 text-sm text-slate-600">ยังไม่มีชุดข้อมูลที่บันทึกไว้</p>
     <p v-if="pending || notice" role="status" class="mt-2 text-sm text-primary-900">{{ pending || notice }}</p>
-    <p v-if="error" role="alert" class="mt-2 text-sm text-red-700">{{ error }} <button type="button" class="underline" :disabled="!!pending" @click="refresh">โหลดรายการใหม่</button></p>
+    <ActionModal v-if="error" error>{{ error }} <button type="button" class="underline" :disabled="!!pending" @click="refresh">โหลดรายการใหม่</button></ActionModal>
   </section>
 </template>

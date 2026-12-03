@@ -94,7 +94,7 @@ async function print() {
       </div>
       <button type="button" class="btn" :disabled="!chosen.length || busy" @click="print">เปิดตัวอย่างพิมพ์</button>
     </footer>
-    <p v-if="error" role="alert" class="text-sm text-red-700">{{ error }}</p>
+    <ActionModal v-if="error" error>{{ error }}</ActionModal>
   </dialog>
 
   <Teleport to="body">

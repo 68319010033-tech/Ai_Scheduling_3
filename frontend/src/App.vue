@@ -80,13 +80,12 @@ const steps = [
       </nav>
       <div class="border-t border-white/10 pt-4">
         <button type="button" class="sidebar-link w-full" :disabled="signingOut" @click="logout"><LogOut class="size-5" />ออกจากระบบ</button>
-        <p v-if="signOutError" class="mt-2 text-sm text-red-200" role="alert">{{ signOutError }}</p>
       </div>
     </div>
   </div>
 
   <main class="px-4 pb-10 pt-20 md:pl-[100px] md:pr-8 md:pt-8">
-    <p v-if="signOutError" class="mb-3 text-sm text-red-700" role="alert">{{ signOutError }}</p>
+    <ActionModal v-if="signOutError" error>{{ signOutError }}</ActionModal>
     <RouterView />
   </main>
   </template>

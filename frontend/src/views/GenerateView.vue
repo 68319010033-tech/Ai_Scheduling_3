@@ -179,7 +179,7 @@ const LABEL = { idle: 'ยังไม่เริ่ม', importing: 'กำล
     <p v-if="status === 'queued' && queuePosition > 0" class="mt-2 text-sm text-slate-700">ลำดับคิว {{ queuePosition }} · รอมา {{ queueSeconds }} วินาที</p>
     <p v-else-if="status === 'queued' && queueSeconds != null" class="mt-2 text-sm text-slate-700">รอเริ่มคำนวณ {{ queueSeconds }} วินาที</p>
     <p v-if="status === 'running' && runningSeconds != null" class="mt-2 text-sm text-slate-700">รอคิว {{ queueSeconds }} วินาที · กำลังคำนวณ {{ runningSeconds }} วินาที</p>
-    <p v-if="error" class="mt-2 rounded-lg bg-red-50 px-3 py-2 text-red-700" role="alert">{{ error }}</p>
+    <ActionModal v-if="error" error>{{ error }}</ActionModal>
     <p v-if="solver?.solverStatus" class="mt-2">ผลจากตัวจัดตาราง <strong>{{ solver.solverStatus }}</strong></p>
     <p v-if="Number.isFinite(solver?.elapsedMs)" class="mt-1 text-sm text-slate-600">เวลาคำนวณจากเซิร์ฟเวอร์ {{ (solver.elapsedMs / 1000).toFixed(2) }} วินาที</p>
     <ul v-if="solver?.diagnosis?.length || importIssues.length" class="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">

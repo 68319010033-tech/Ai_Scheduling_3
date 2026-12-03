@@ -94,7 +94,7 @@ async function exportExcel() {
     </section>
   </div>
   <p v-if="failed.length" class="mt-3 flex items-center gap-2 text-sm text-red-700"><AlertTriangle class="size-4" />แก้รายการที่ไม่ผ่านก่อนส่ง</p>
-  <p v-if="error" class="mt-2 rounded-lg bg-red-50 px-3 py-2 text-red-700" role="alert">{{ error }}</p>
+  <ActionModal v-if="error" error>{{ error }}</ActionModal>
   <p v-if="scheduleStorageError" class="mt-2 text-sm text-amber-700" role="status">เบราว์เซอร์เก็บผลตารางไม่ได้ กรุณาส่งออกไฟล์ก่อนรีเฟรช</p>
   </div>
 </template>
