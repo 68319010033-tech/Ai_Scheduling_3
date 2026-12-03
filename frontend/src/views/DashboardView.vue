@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { CheckCircle2, Circle, ArrowRight, CalendarDays, FileText, ShieldCheck, Cpu, Download, UploadCloud } from 'lucide-vue-next'
+import { BookOpen, CheckCircle2, Circle, ArrowRight, CalendarDays, FileText, ShieldCheck, Cpu, Download, UploadCloud } from 'lucide-vue-next'
 import { useDataset } from '../stores/dataset'
 import { TYPES, TYPE_KEYS } from '../lib/schema'
 import { scheduleResult } from '../lib/scheduleResult'
@@ -68,6 +68,14 @@ const stepStatus = (index) => {
         </div>
       </div>
     </section>
+    <RouterLink to="/guide" class="card group mt-5 flex items-center gap-4 transition hover:border-emerald-400 focus-visible:outline-2 focus-visible:outline-primary-700">
+      <span class="icon-tile shrink-0"><BookOpen class="size-5" aria-hidden="true" /></span>
+      <div class="min-w-0 flex-1">
+        <h2 class="text-lg font-bold group-hover:underline">{{ tr('คู่มือการใช้งาน', 'User guide') }}</h2>
+        <p class="text-sm text-slate-600">{{ tr('ดูวิธีนำเข้าไฟล์ ตรวจข้อมูล จัดตาราง และส่งออกผลลัพธ์', 'Learn how to import files, check data, generate a timetable and export results.') }}</p>
+      </div>
+      <ArrowRight class="size-5 shrink-0 text-primary-700" aria-hidden="true" />
+    </RouterLink>
     <div class="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
       <div class="metric"><span class="text-sm text-slate-500">{{ tr('ไฟล์ข้อมูล', 'Input Files') }}</span><p class="metric-value text-primary-900">{{ store.summary.filesReady }}<span class="text-lg text-slate-400"> / 7</span></p></div>
       <div class="metric"><span class="text-sm text-slate-500">{{ tr('รายการลงทะเบียน', 'Registrations') }}</span><p class="metric-value">{{ store.summary.registrations }}</p></div>
