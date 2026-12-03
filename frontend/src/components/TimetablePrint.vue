@@ -101,7 +101,7 @@ async function print() {
     <div v-if="printable" class="timetable-print" :class="`print-${layout}`">
       <article v-for="entry in chosen" :key="entry.key">
         <h1>{{ entry.label }} · {{ entry.title }}</h1>
-        <TimetableGrid :rows="entry.rows" :slots="slots" :mode="entry.mode" :names="names" :teachers="teachers" formal />
+        <TimetableGrid :rows="entry.rows" :slots="slots" :mode="entry.mode" :names="names" :teachers="teachers" formal periods-only />
         <ul class="print-legend">
           <li v-for="subject in legend(entry.rows)" :key="subject.subject_id"><strong>{{ subject.subject_id }}</strong> {{ subject.subject_name }}</li>
         </ul>
@@ -125,7 +125,7 @@ async function print() {
   .timetable-print h1 { margin: 0 0 2mm; color: #111; font-size: 13pt; }
   .timetable-print .timetable-grid { min-width: 0; font-size: 9pt; }
   .timetable-print .timetable-grid td { height: 11mm; }
-  .timetable-print .timetable-grid th, .timetable-print .timetable-grid td { padding: 1mm; }
+  .timetable-print .timetable-grid th, .timetable-print .timetable-grid td { padding: 1mm; border: 0.5pt solid #000; background: #fff; color: #000; }
   .timetable-print .grid-lesson, .timetable-print .grid-time { font-size: 7.5pt; padding: 0; }
   .print-legend { margin-top: 2mm; columns: 3; column-gap: 4mm; font-size: 8pt; line-height: 1.35; }
   .print-legend li { break-inside: avoid; }
