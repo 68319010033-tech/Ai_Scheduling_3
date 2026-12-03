@@ -1,8 +1,12 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { readJson, saveScheduleResult, scheduleResult } from '../lib/scheduleResult'
+import { useRoute, useRouter } from 'vue-router'
+import { clearScheduleResult, readJson, saveScheduleResult, scheduleResult } from '../lib/scheduleResult'
 import { postJson } from '../lib/savedWorkspace'
 
+const route = useRoute()
+const router = useRouter()
+const selected = ref('')
 const controller = new AbortController()
 const options = { signal: controller.signal }
 const schedules = ref([])
@@ -42,7 +46,30 @@ function save() {
     if (options.signal.aborted) return
     if (current?.id === id) saveScheduleResult({ ...current, name: saved.name || title })
     schedules.value = [saved, ...schedules.value.filter((item) => item.id !== saved.id)]
+    selected.value = saved.id
     notice.value = 'บันทึกตารางแล้ว'
+  })
+}
+function open() {
+  if (selected.value && !pending.value) {
+    router.push({ path: '/timetable', query: { ...route.query, scheduleId: selected.value } })
+  }
+}
+
+function removeSelected() {
+  const item = schedules.value.find((schedule) => schedule.id === selected.value)
+  if (!item || pending.value || !window.confirm(`ลบตาราง “${item.name}” ออกจากบัญชีอย่างถาวรหรือไม่`)) return
+  return run('กำลังลบตาราง…', async () => {
+    await readJson(`/api/schedules/${encodeURIComponent(item.id)}`, { ...options, method: 'DELETE' })
+    schedules.value = schedules.value.filter((schedule) => schedule.id !== item.id)
+    selected.value = ''
+    if (scheduleResult.value?.id === item.id) clearScheduleResult()
+    if (route.path === '/timetable' && route.query.scheduleId === item.id) {
+      const query = { ...route.query }
+      delete query.scheduleId
+      await router.replace({ query })
+    }
+    notice.value = 'ลบตารางแล้ว'
   })
 }
 </script>
@@ -57,12 +84,17 @@ function save() {
         <button type="submit" class="btn" :disabled="!!pending || !name.trim()">บันทึกตารางนี้</button>
       </div>
     </form>
-    <ul v-if="schedules.length" class="mt-3 divide-y divide-slate-200 border-t border-slate-200">
-      <li v-for="item in schedules" :key="item.id" class="flex items-center justify-between gap-3 py-2">
-        <span class="min-w-0 break-words font-semibold">{{ item.name }} <span class="text-sm font-normal text-slate-600">· {{ item.totalPeriods }} คาบ</span></span>
-        <RouterLink class="btn-ghost shrink-0 !px-3 !py-1.5" :aria-label="`เปิด ${item.name}`" :to="{ path: '/timetable', query: { scheduleId: item.id } }">เปิด</RouterLink>
-      </li>
-    </ul>
+    <div v-if="schedules.length" class="mt-3">
+      <label for="saved-schedule-select" class="block text-sm font-semibold">เลือกตารางเรียนเดิม</label>
+      <div class="mt-1 flex flex-wrap gap-2">
+        <select id="saved-schedule-select" v-model="selected" :disabled="!!pending" class="min-w-40 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2">
+          <option value="">เลือกตารางเรียน</option>
+          <option v-for="item in schedules" :key="item.id" :value="item.id">{{ item.name }} · {{ item.totalPeriods }} คาบ</option>
+        </select>
+        <button type="button" class="btn-ghost" :disabled="!!pending || !selected" @click="open">เปิดตาราง</button>
+        <button type="button" class="btn-ghost text-red-700" :disabled="!!pending || !selected" @click="removeSelected">ลบตาราง</button>
+      </div>
+    </div>
     <p v-else-if="!pending && !error" class="mt-2 text-sm text-slate-600">ยังไม่มีตารางที่บันทึกไว้</p>
     <p v-if="pending || notice" role="status" class="mt-2 text-sm text-primary-900">{{ pending || notice }}</p>
     <p v-if="error" role="alert" class="mt-2 text-sm text-red-700">{{ error }} <button type="button" class="underline" :disabled="!!pending" @click="refresh">โหลดรายการใหม่</button></p>
