@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { CalendarClock, Eye, EyeOff } from 'lucide-vue-next'
+import { CalendarClock, Eye, EyeOff, LockKeyhole, Mail, UserRound } from 'lucide-vue-next'
 import { useAuth } from '../stores/auth'
 import { clearGoogleCallback, renderGoogleButton } from '../lib/googleIdentity'
 
@@ -24,6 +24,7 @@ const configLoading = ref(false)
 const googleButton = ref(null)
 const googleError = ref('')
 const heading = ref(null)
+const orbits = [273, 334, 405, 486, 580, 685, 805]
 const action = computed(() => {
   if (recovery.value === 'request') return 'ลืมรหัสผ่าน'
   if (recovery.value === 'reset') return 'ตั้งรหัสผ่านใหม่'
@@ -95,6 +96,7 @@ function signInGoogle(credential) {
 }
 
 function submit() {
+  if (recovery.value && !config.value?.emailResetEnabled) return
   return run(async () => {
     const address = email.value.trim()
     if (recovery.value === 'request') {
@@ -115,43 +117,62 @@ function submit() {
 </script>
 
 <template>
-  <main class="mx-auto grid min-h-dvh w-full max-w-6xl items-center gap-8 px-5 py-8 md:grid-cols-[1.1fr_1fr] md:gap-12 md:px-10">
-    <div class="rounded-2xl bg-primary-900 px-6 py-8 text-white md:px-10 md:py-14">
-      <CalendarClock class="mb-5 size-9" aria-hidden="true" />
-      <h1 class="text-2xl font-bold !text-white md:text-4xl">ระบบจัดตารางเรียน</h1>
-      <p class="mt-3 max-w-sm text-emerald-50">นำเข้าข้อมูล จัดตารางเรียน และส่งออกตารางของกลุ่มเรียน ครู และห้อง</p>
-      <div class="mt-8 hidden gap-2 md:grid" aria-hidden="true">
-        <div v-for="(line, index) in [[1, 1, 0, 2, 2], [0, 2, 2, 0, 1], [2, 0, 1, 1, 0]]" :key="index" class="grid grid-cols-5 gap-2">
-          <div v-for="(cell, col) in line" :key="col" class="h-9 rounded-md" :class="['bg-white/10', 'bg-emerald-300/55', 'bg-teal-100/30'][cell]" />
-        </div>
-      </div>
-    </div>
-
-    <section class="rounded-2xl border border-slate-200 bg-white p-6 md:p-8">
-      <h2 ref="heading" tabindex="-1" class="text-2xl font-bold">{{ action }}</h2>
+  <main class="auth-page relative isolate grid min-h-dvh place-items-center overflow-hidden px-4 py-8 sm:px-8 sm:py-12">
+    <svg viewBox="0 0 1800 1800" class="auth-orbits pointer-events-none absolute left-1/2 top-1/2 -z-10 -translate-1/2" aria-hidden="true">
+      <defs>
+        <linearGradient id="auth-orbit-gradient" x1="0" y1="0" x2="1" y2="1">
+          <stop stop-color="#99f6d4" /><stop offset="1" stop-color="#34d399" />
+        </linearGradient>
+      </defs>
+      <g v-for="(radius, index) in orbits" :key="radius" fill="none">
+        <circle cx="900" cy="900" :r="radius" stroke="#a7f3d0" stroke-opacity=".21" />
+        <circle cx="900" cy="900" :r="radius" pathLength="100" class="auth-orbit-arc" stroke="url(#auth-orbit-gradient)" :stroke-dasharray="`${9 + index % 3 * 4} 100`" :style="{ '--orbit-offset': `${index * 57}deg`, '--orbit-duration': `${36 + index * 7}s`, animationDirection: index % 2 ? 'reverse' : 'normal' }" />
+      </g>
+    </svg>
+    <section class="auth-panel w-full max-w-[460px] rounded-2xl border border-emerald-100 bg-white px-5 py-7 sm:px-9 sm:py-9" aria-labelledby="auth-heading">
+      <header class="text-center">
+        <span class="mx-auto mb-4 grid size-12 place-items-center rounded-xl bg-primary-50 text-primary-900">
+          <CalendarClock class="size-6" aria-hidden="true" />
+        </span>
+        <h1 id="auth-heading" ref="heading" tabindex="-1" class="text-[1.8rem] font-bold sm:text-[2rem]">{{ action }}</h1>
+        <p class="mt-2 text-sm text-slate-600">ระบบจัดตารางเรียน</p>
+      </header>
       <p v-if="notice" role="status" class="mt-3 rounded-lg bg-emerald-50 p-3 text-sm text-primary-900">{{ notice }}</p>
       <p v-if="configFailed" role="status" class="mt-3 text-sm text-slate-700">
         โหลดตัวเลือกการเข้าสู่ระบบไม่ได้
         <button type="button" class="font-semibold text-primary-700 underline" :disabled="configLoading || busy" @click="loadConfig">ลองโหลดอีกครั้ง</button>
       </p>
-      <form v-if="recovery || config?.passwordAuthEnabled !== false" class="mt-5 space-y-4" @submit.prevent="submit">
+      <div v-if="recovery && !config?.emailResetEnabled" role="status" class="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+        {{ configLoading ? 'กำลังตรวจสอบบริการส่งอีเมล…' : 'ขณะนี้ระบบส่งรหัสทางอีเมลยังไม่พร้อมใช้งาน กรุณาติดต่อผู้ดูแลระบบ' }}
+      </div>
+      <form v-if="(recovery && config?.emailResetEnabled) || (!recovery && config?.passwordAuthEnabled !== false)" class="mt-6 space-y-4" @submit.prevent="submit">
         <label v-if="registering" class="block font-semibold">
           ชื่อผู้ใช้
-          <input v-model="name" autocomplete="name" minlength="2" required class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 font-normal" />
+          <span class="relative mt-1 block">
+            <UserRound class="pointer-events-none absolute left-3 top-1/2 size-[18px] -translate-y-1/2 text-slate-500" aria-hidden="true" />
+            <input v-model="name" autocomplete="name" minlength="2" required class="auth-input pl-10" />
+          </span>
         </label>
         <label class="block font-semibold">
           อีเมล
-          <input v-model="email" type="email" autocomplete="email" :readonly="recovery === 'reset'" required class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 font-normal read-only:bg-slate-50" />
+          <span class="relative mt-1 block">
+            <Mail class="pointer-events-none absolute left-3 top-1/2 size-[18px] -translate-y-1/2 text-slate-500" aria-hidden="true" />
+            <input v-model="email" type="email" autocomplete="email" :readonly="recovery === 'reset'" required class="auth-input pl-10 read-only:bg-slate-50" />
+          </span>
         </label>
         <label v-if="recovery === 'reset'" class="block font-semibold">
           รหัสยืนยันจากอีเมล
-          <input v-model.trim="code" required maxlength="6" pattern="[0-9A-Fa-f]{6}" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 font-normal uppercase" />
+          <input v-model.trim="code" required maxlength="6" pattern="[0-9A-Fa-f]{6}" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" class="auth-input mt-1 uppercase" />
         </label>
         <div v-if="recovery !== 'request'">
-          <label for="login-password" class="block font-semibold">{{ recovery === 'reset' ? 'รหัสผ่านใหม่' : 'รหัสผ่าน' }}</label>
+          <div class="flex flex-wrap items-center justify-between gap-x-2">
+            <label for="login-password" class="font-semibold">{{ recovery === 'reset' ? 'รหัสผ่านใหม่' : 'รหัสผ่าน' }}</label>
+            <button v-if="!recovery && !registering" type="button" class="min-h-8 font-semibold text-primary-700 underline underline-offset-4" :disabled="busy" @click="showRecovery('request')">ลืมรหัสผ่าน</button>
+          </div>
           <div class="relative mt-1">
-            <input id="login-password" v-model="password" :type="reveal ? 'text' : 'password'" :autocomplete="registering || recovery ? 'new-password' : 'current-password'" :minlength="registering || recovery ? 6 : undefined" required class="block w-full rounded-lg border border-slate-300 py-2 pl-3 pr-12" />
-            <button type="button" class="absolute inset-y-0 right-1 px-2 text-slate-700" :aria-label="reveal ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'" @click="reveal = !reveal">
+            <LockKeyhole class="pointer-events-none absolute left-3 top-1/2 size-[18px] -translate-y-1/2 text-slate-500" aria-hidden="true" />
+            <input id="login-password" v-model="password" :type="reveal ? 'text' : 'password'" :autocomplete="registering || recovery ? 'new-password' : 'current-password'" :minlength="registering || recovery ? 6 : undefined" required class="auth-input pl-10 pr-12" />
+            <button type="button" class="absolute inset-y-1 right-1 grid w-10 place-items-center rounded-md text-slate-700 hover:bg-primary-50" aria-controls="login-password" :aria-label="reveal ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'" @click="reveal = !reveal">
               <EyeOff v-if="reveal" class="size-5" /><Eye v-else class="size-5" />
             </button>
           </div>
@@ -164,18 +185,52 @@ function submit() {
         <button v-if="recovery === 'reset'" type="button" class="font-semibold text-primary-700 underline" :disabled="busy" @click="showRecovery('request')">เปลี่ยนอีเมลหรือขอรหัสใหม่</button>
       </div>
       <template v-else>
-        <div v-if="config?.passwordAuthEnabled !== false" class="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-sm">
-          <button type="button" class="font-semibold text-primary-700 underline" :disabled="busy" @click="toggleMode">{{ registering ? 'กลับไปเข้าสู่ระบบ' : 'สมัครบัญชีใหม่' }}</button>
-          <button v-if="!registering && config?.emailResetEnabled" type="button" class="font-semibold text-primary-700 underline" :disabled="busy" @click="showRecovery('request')">ลืมรหัสผ่าน</button>
-        </div>
         <div v-if="config?.googleLoginEnabled && config.googleClientId" class="mt-5 border-t border-slate-200 pt-5">
-          <div ref="googleButton" :inert="busy" class="min-h-10" />
+          <div ref="googleButton" :inert="busy" class="flex min-h-10 w-full justify-center" />
           <p v-if="googleError" role="status" class="text-sm text-slate-700">
             {{ googleError }}
             <button type="button" class="font-semibold text-primary-700 underline" :disabled="busy" @click="mountGoogle(googleButton)">ลองอีกครั้ง</button>
           </p>
         </div>
+        <div v-if="config?.passwordAuthEnabled !== false" class="mt-5 text-center text-sm text-slate-600">
+          <span>{{ registering ? 'มีบัญชีแล้ว' : 'ยังไม่มีบัญชี' }}</span>
+          <button type="button" class="ml-2 min-h-8 font-semibold text-primary-700 underline underline-offset-4" :disabled="busy" @click="toggleMode">{{ registering ? 'กลับไปเข้าสู่ระบบ' : 'สมัครบัญชีใหม่' }}</button>
+        </div>
       </template>
     </section>
   </main>
 </template>
+
+<style scoped>
+.auth-page { background: radial-gradient(ellipse at 50% 48%, #087158 0%, #064e3b 46%, #032c22 100%); }
+.auth-orbits { width: max(100vw, 1120px); max-width: none; aspect-ratio: 1; }
+.auth-orbit-arc {
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  opacity: .72;
+  transform-origin: 50% 50%;
+  transform: rotate(var(--orbit-offset));
+  animation: orbit var(--orbit-duration) linear infinite;
+}
+.auth-panel { box-shadow: 0 24px 84px #01291e65; }
+.auth-input {
+  display: block;
+  width: 100%;
+  min-height: 3rem;
+  padding: .5rem .75rem;
+  border: 1px solid #cbd5e1;
+  border-radius: .5rem;
+  color: #0f172a;
+  font-weight: 400;
+}
+.auth-input.pl-10 { padding-left: 2.5rem; }
+.auth-input.pr-12 { padding-right: 3rem; }
+.auth-input:focus { border-color: var(--color-primary-700); outline-offset: 2px; }
+#login-password::-ms-reveal { display: none; }
+@keyframes orbit {
+  to { transform: rotate(calc(var(--orbit-offset) + 1turn)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .auth-orbit-arc { animation: none; }
+}
+</style>

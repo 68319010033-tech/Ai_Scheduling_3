@@ -14,6 +14,7 @@ export const useDataset = defineStore('dataset', () => {
   const tables = ref(draft.tables ?? {}) // type -> { columns, rows, sourceName }
   const log = ref(draft.log ?? [])
   const undoStack = ref([])
+  const serverSource = ref(null)
   const saveError = ref(false)
 
   const issues = computed(() => validateAll(tables.value))
@@ -27,6 +28,14 @@ export const useDataset = defineStore('dataset', () => {
     try { localStorage.setItem(KEY, JSON.stringify({ tables: tables.value, log: log.value })); saveError.value = false }
     catch { saveError.value = true }
   }, { deep: true })
+
+  watch(tables, () => { serverSource.value = null }, { deep: true, flush: 'sync' })
+
+  function replaceDraft(nextTables, nextLog = []) {
+    tables.value = nextTables
+    log.value = nextLog
+    undoStack.value = []
+  }
 
   function setTable(type, t) {
     tables.value[type] = t
@@ -80,5 +89,5 @@ export const useDataset = defineStore('dataset', () => {
     log.value.pop()
   }
 
-  return { tables, log, issues, errors, warnings, summary, allFilesReady, ready, saveError, undoStack, setTable, removeTable, clearAll, editCell, addRow, removeRow, undo }
+  return { tables, log, issues, errors, warnings, summary, allFilesReady, ready, saveError, undoStack, serverSource, replaceDraft, setTable, removeTable, clearAll, editCell, addRow, removeRow, undo }
 })

@@ -11,6 +11,7 @@ const router = createRouter({
     { path: '/generate', component: () => import('../views/GenerateView.vue') },
     { path: '/timetable', component: () => import('../views/TimetableView.vue') },
     { path: '/export', component: () => import('../views/ExportView.vue') },
+    { path: '/library', component: () => import('../views/LibraryView.vue') },
   ],
 })
 

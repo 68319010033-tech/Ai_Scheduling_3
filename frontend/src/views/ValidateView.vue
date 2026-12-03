@@ -5,6 +5,7 @@ import { useDataset } from '../stores/dataset'
 import { TYPES, TYPE_KEYS } from '../lib/schema'
 import { downloadBlob, downloadCsv } from '../lib/csv'
 import { createCleanedZip } from '../lib/exportCleaned'
+import WorkflowHeader from '../components/WorkflowHeader.vue'
 
 const store = useDataset()
 const tab = ref(TYPE_KEYS.find((k) => store.tables[k]) ?? 'teacher')
@@ -95,8 +96,14 @@ const LOG_COLS = ['file', 'row_or_id', 'field', 'original_value', 'corrected_val
 </script>
 
 <template>
-  <h1 class="text-2xl font-bold">ตรวจสอบข้อมูล</h1>
-  <p class="text-slate-600">ตรวจรหัสอ้างอิง ชนิดข้อมูล สิทธิ์การสอน ความจุห้อง และจำนวนคาบก่อนจัดตาราง คลิกรายการเพื่อไปยังช่องที่มีปัญหา</p>
+  <div class="workspace">
+  <WorkflowHeader title="ตรวจสอบข้อมูล" description="ตรวจความถูกต้องของรหัสอ้างอิง สิทธิ์การสอน ความจุห้อง และจำนวนคาบก่อนจัดตาราง" />
+  <div class="flex flex-wrap items-center gap-4 rounded-2xl border p-5" :class="store.ready ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'" aria-live="polite">
+    <span class="icon-tile !bg-white" :class="store.ready ? '!text-primary-700' : '!text-amber-700'"><CheckCircle2 v-if="store.ready" class="size-6" /><AlertTriangle v-else class="size-6" /></span>
+    <div class="min-w-0 flex-1"><h2 class="font-bold" :class="store.ready ? '' : '!text-amber-900'">{{ store.ready ? 'ข้อมูลผ่านการตรวจสอบแล้ว' : 'ข้อมูลยังไม่พร้อมจัดตาราง' }}</h2><p class="text-sm text-slate-600">{{ store.ready ? 'สามารถไปกำหนดเงื่อนไขและเริ่มจัดตารางได้เลย' : 'นำเข้าไฟล์ให้ครบและแก้รายการที่มีข้อผิดพลาดด้านล่าง' }}</p></div>
+    <RouterLink v-if="store.ready" to="/generate" class="btn">ไปจัดตาราง</RouterLink>
+    <RouterLink v-else-if="!store.allFilesReady" to="/upload" class="btn-ghost">กลับไปนำเข้า</RouterLink>
+  </div>
 
   <div class="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
     <div class="card !p-4"><p class="text-sm text-slate-500">ไฟล์ที่พร้อม</p><p class="text-2xl font-bold text-primary-900">{{ store.summary.filesReady }}/7</p></div>
@@ -132,6 +139,7 @@ const LOG_COLS = ['file', 'row_or_id', 'field', 'original_value', 'corrected_val
   </section>
 
   <section class="card mt-4">
+    <div class="mb-4"><h2 class="text-lg font-bold">แก้ไขข้อมูลต้นทาง</h2><p class="text-sm text-slate-500">เลือกไฟล์และแก้ไขช่องข้อมูล ระบบจะตรวจใหม่ทันที</p></div>
     <div class="flex flex-wrap gap-1" role="tablist">
       <button v-for="k in TYPE_KEYS" :key="k" role="tab" :aria-selected="tab === k" class="rounded-lg px-3 py-1.5 text-sm" :class="tab === k ? 'bg-primary-700 text-white' : 'bg-slate-100 hover:bg-slate-200'" @click="tab = k">
         {{ TYPES[k].file }}
@@ -178,8 +186,11 @@ const LOG_COLS = ['file', 'row_or_id', 'field', 'original_value', 'corrected_val
     </div>
   </section>
 
-  <div class="mt-6">
-    <RouterLink to="/generate" class="btn" :class="{ 'pointer-events-none opacity-40': !store.ready }">ไปจัดตาราง</RouterLink>
-    <span v-if="!store.ready" class="ml-3 text-sm text-slate-500">ต้องนำเข้าครบ 7 ไฟล์และไม่มีข้อผิดพลาดก่อน</span>
+  <div class="action-bar">
+    <p class="text-sm text-slate-600">{{ store.ready ? 'ข้อมูลพร้อมสำหรับการคำนวณ' : 'ต้องนำเข้าครบ 7 ไฟล์และไม่มีข้อผิดพลาดก่อน' }}</p>
+    <RouterLink v-if="store.ready" to="/generate" class="btn">ไปจัดตาราง</RouterLink>
+    <button v-else class="btn" disabled>ไปจัดตาราง</button>
+  </div>
+  <p v-if="store.saveError" class="mt-2 text-sm text-amber-700" role="alert">บันทึกร่างไม่สำเร็จ กรุณาดาวน์โหลดข้อมูลก่อนรีเฟรช</p>
   </div>
 </template>
