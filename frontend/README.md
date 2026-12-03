@@ -35,6 +35,8 @@ Frontend ส่ง `seed: 1` และแสดงค่าที่ API ส่�
 | คำขอ | ข้อมูล |
 | --- | --- |
 | `POST /api/auth/login`, `POST /api/auth/register`, `GET /api/auth/me`, `POST /api/auth/refresh`, `POST /api/auth/logout` | เข้าสู่ระบบ สมัครบัญชี ตรวจเซสชัน ต่ออายุ และออกจากระบบผ่านคุกกี้ HTTP-only |
+| `GET /api/auth/config`, `POST /api/auth/google` | เปิดปุ่ม Google เมื่อ backend เปิดใช้ แล้วส่ง `{ credential }` ให้ backend ตรวจและสร้างเซสชัน |
+| `POST /api/auth/forgot-password`, `POST /api/auth/reset-password` | ขอรหัสทางอีเมลด้วย `{ email }` แล้วตั้งรหัสผ่านใหม่ด้วย `{ email, code, newPassword }` |
 | `POST /api/datasets/import` | ส่ง `{ mode: "commit", files: [{ type, sourceName, headers, rows }] }` สำหรับ CSV ทั้ง 7 ประเภท รับ `datasetId` และ `version` |
 | `POST /api/solve-jobs` | ส่ง `{ datasetId, datasetVersion, rules, seed }` และ header `Idempotency-Key` รับ `202 { jobId }` โดย `rules` เป็นรหัสเงื่อนไข เช่น `["A","D"]` |
 | `GET /api/solve-jobs/:id` | รับ `{ status, scheduleId?, solverStatus?, elapsedMs?, seed?, diagnosis?, error?: { message } }` โดย `status` เป็น `queued`, `running`, `succeeded`, `failed` หรือ `cancelled` |
