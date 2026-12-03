@@ -7,18 +7,14 @@ import { useAuth } from '../stores/auth'
 import { TYPES, TYPE_KEYS } from '../lib/schema'
 import { datasetPayload } from '../lib/savedWorkspace'
 import { fetchSchedule, readJson, saveScheduleResult } from '../lib/scheduleResult'
+import { ruleDesc, ruleHeading, tr, typeLabel } from '../lib/preferences'
 
 const store = useDataset()
 const auth = useAuth()
-const RULES = [
-  { id: 'A', title: 'ประเภทห้อง', desc: 'practice = 0 ใช้ห้อง Theory, practice > 0 ใช้ห้อง Lab (ยกเว้น HR01, ACT01)' },
-  { id: 'B', title: 'ประชุมหัวหน้า', desc: 'ครู Leader ห้ามสอนวันอังคาร คาบ 8' },
-  { id: 'C', title: 'โฮมรูม', desc: 'HR01 1 คาบต่อกลุ่ม สอนโดยครูที่ปรึกษาของกลุ่ม' },
-  { id: 'D', title: 'กิจกรรม', desc: 'ACT01 2 คาบ วันพุธ คาบ 8–9 ติดกัน ครูและห้องเดิม' },
-  { id: 'E', title: 'ปฏิบัติต่อเนื่อง', desc: 'วิชาที่มีปฏิบัติ (ยกเว้น ACT01) จัด theory + practice ติดกัน ไม่ข้ามพัก ครูและห้องเดิม' },
-]
+const RULE_CODES = ['A', 'B', 'C', 'D', 'E']
+const RULES = computed(() => RULE_CODES.map((id) => ({ id, title: ruleHeading(id), desc: ruleDesc(id) })))
 const rules = ref({ A: false, B: false, C: false, D: false, E: false })
-const chosen = computed(() => RULES.filter((r) => rules.value[r.id]).map((r) => r.id))
+const chosen = computed(() => RULE_CODES.filter((id) => rules.value[id]))
 
 const status = ref('idle') // idle | queued | running | succeeded | failed | cancelled
 const jobId = ref('')
@@ -61,7 +57,7 @@ async function start() {
   startedAt.value = null
   importIssues.value = []
   submitted.value = [...chosen.value]
-  submittedFiles.value = TYPE_KEYS.map((key) => ({ file: TYPES[key].file, label: TYPES[key].label, count: store.tables[key].rows.length }))
+  submittedFiles.value = TYPE_KEYS.map((key) => ({ key, file: TYPES[key].file, count: store.tables[key].rows.length }))
   const signal = (controller = new AbortController()).signal
   const importBody = JSON.stringify(datasetPayload(store.tables))
   const source = store.serverSource
@@ -80,9 +76,11 @@ async function start() {
       if (signal.aborted) return
       if (dataset.valid === false || dataset.blockingCount > 0) {
         importIssues.value = (dataset.issues ?? []).filter((issue) => issue.severity === 'error')
-        throw new Error('เซิร์ฟเวอร์พบข้อผิดพลาดในข้อมูล กรุณากลับไปตรวจสอบข้อมูล')
+        throw new Error(tr('เซิร์ฟเวอร์พบข้อผิดพลาดในข้อมูล กรุณากลับไปตรวจสอบข้อมูล', 'Server found validation errors. Please review your dataset.'))
       }
-      if (!dataset.datasetId || !Number.isInteger(dataset.version)) throw new Error('API ไม่ได้ส่งรหัสและเวอร์ชันชุดข้อมูล')
+      if (!dataset.datasetId || !Number.isInteger(dataset.version)) {
+        throw new Error(tr('API ไม่ได้ส่งรหัสและเวอร์ชันชุดข้อมูล', 'API did not return dataset ID and version'))
+      }
       importedDataset = { body: importBody, datasetId: dataset.datasetId, datasetVersion: dataset.version }
     }
     const { datasetId, datasetVersion } = saved ? { datasetId: source.id, datasetVersion: source.version } : importedDataset
@@ -95,7 +93,7 @@ async function start() {
       body,
       signal,
     })
-    if (typeof data.jobId !== 'string' || !data.jobId) throw new Error('API ไม่ได้ส่งรหัสงาน')
+    if (typeof data.jobId !== 'string' || !data.jobId) throw new Error(tr('API ไม่ได้ส่งรหัสงาน', 'API did not return a job ID'))
     if (signal.aborted) return
     status.value = data.status === 'running' ? 'running' : 'queued'
     jobId.value = data.jobId
@@ -109,7 +107,7 @@ async function start() {
       lastRequest = null
       store.serverSource = null
     }
-    stop(); status.value = 'failed'; error.value = `เริ่มจัดตารางไม่ได้ · ${e.message}`
+    stop(); status.value = 'failed'; error.value = `${tr('เริ่มจัดตารางไม่ได้', 'Could not start scheduling')} · ${e.message}`
   }
 }
 const jobPath = () => `/api/solve-jobs/${encodeURIComponent(jobId.value)}`
@@ -123,23 +121,27 @@ async function check(signal) {
       poll = setTimeout(() => check(signal), 1500)
       return
     }
-    if (!['succeeded', 'failed', 'cancelled'].includes(d.status)) throw new Error('API ส่งสถานะงานไม่ถูกต้อง')
+    if (!['succeeded', 'failed', 'cancelled'].includes(d.status)) {
+      throw new Error(tr('API ส่งสถานะงานไม่ถูกต้อง', 'API returned an invalid job status'))
+    }
     solver.value = d
     if (d.status === 'succeeded') {
-      if (!d.scheduleId) throw new Error('API ไม่ได้ส่งรหัสตาราง')
+      if (!d.scheduleId) throw new Error(tr('API ไม่ได้ส่งรหัสตาราง', 'API did not return a schedule ID'))
       status.value = 'loadingResult'
       const result = await fetchSchedule(d.scheduleId, { signal })
       if (signal.aborted) return
-      saveScheduleResult({ ...result, id: d.scheduleId, name: result.name || `ตาราง ${d.scheduleId}` })
+      saveScheduleResult({ ...result, id: d.scheduleId, name: result.name || `${tr('ตาราง', 'Schedule')} ${d.scheduleId}` })
       scheduleId.value = d.scheduleId
     }
     lastRequest = null
     stop()
     status.value = d.status
-    error.value = d.status === 'failed' ? d.error?.message ?? 'จัดตารางไม่สำเร็จ ตรวจเงื่อนไขและลองใหม่' : ''
+    error.value = d.status === 'failed'
+      ? d.error?.message ?? tr('จัดตารางไม่สำเร็จ ตรวจเงื่อนไขและลองใหม่', 'Scheduling failed. Review the selected rules and try again.')
+      : ''
   } catch (e) {
     if (signal.aborted) return
-    stop(); status.value = 'failed'; error.value = `อ่านผลการจัดตารางไม่ได้ · ${e.message}`
+    stop(); status.value = 'failed'; error.value = `${tr('อ่านผลการจัดตารางไม่ได้', 'Could not fetch schedule result')} · ${e.message}`
   }
 }
 async function cancel() {
@@ -147,70 +149,102 @@ async function cancel() {
   try {
     await readJson(`${jobPath()}/cancel`, { method: 'POST', signal: controller.signal })
   } catch (e) {
-    if (!controller.signal.aborted && busy.value) error.value = `ยกเลิกไม่ได้ · ${e.message}`
+    if (!controller.signal.aborted && busy.value) error.value = `${tr('ยกเลิกไม่ได้', 'Could not cancel job')} · ${e.message}`
   } finally {
     cancelling.value = false
   }
 }
 const activity = computed(() => ({
-  importing: 'กำลังส่งข้อมูลจากไฟล์ CSV ทั้ง 7 ไฟล์ให้เซิร์ฟเวอร์ตรวจสอบ',
-  submitting: 'กำลังส่งชุดข้อมูลและเงื่อนไขที่เลือกเพื่อสร้างงานจัดตาราง',
-  queued: 'เซิร์ฟเวอร์รับงานแล้ว กำลังรอให้ตัวจัดตารางเริ่มคำนวณ',
-  running: `กำลังหาคาบ ครู และห้องให้แต่ละวิชาที่ลงทะเบียน ตามสิทธิ์การสอนและเงื่อนไข ${submitted.value.join(', ')}`,
-  loadingResult: 'คำนวณเสร็จแล้ว กำลังโหลดตารางเรียนจากเซิร์ฟเวอร์',
-  succeeded: 'ตารางเรียนพร้อมเปิดดูแล้ว',
+  importing: tr('กำลังส่งข้อมูลจากไฟล์ CSV ทั้ง 7 ไฟล์ให้เซิร์ฟเวอร์ตรวจสอบ', 'Uploading all 7 CSV files to the server for verification'),
+  submitting: tr('กำลังส่งชุดข้อมูลและเงื่อนไขที่เลือกเพื่อสร้างงานจัดตาราง', 'Submitting dataset and selected rules to create a solve job'),
+  queued: tr('เซิร์ฟเวอร์รับงานแล้ว กำลังรอให้ตัวจัดตารางเริ่มคำนวณ', 'Job queued on server. Waiting for the solver to start'),
+  running: tr(
+    `กำลังหาคาบ ครู และห้องให้แต่ละวิชาที่ลงทะเบียน ตามสิทธิ์การสอนและเงื่อนไข ${submitted.value.join(', ')}`,
+    `Assigning timeslots, teachers, and rooms under mandatory rules and conditions ${submitted.value.join(', ')}`
+  ),
+  loadingResult: tr('คำนวณเสร็จแล้ว กำลังโหลดตารางเรียนจากเซิร์ฟเวอร์', 'Solved! Loading timetable from server'),
+  succeeded: tr('ตารางเรียนพร้อมเปิดดูแล้ว', 'Timetable is ready to view'),
 })[status.value])
-const LABEL = { submitting: 'กำลังส่งงาน', loadingResult: 'กำลังโหลดผล',  idle: 'ยังไม่เริ่ม', importing: 'กำลังบันทึกชุดข้อมูล', queued: 'รอคิว', running: 'กำลังคำนวณ', succeeded: 'สำเร็จ', failed: 'ล้มเหลว', cancelled: 'ยกเลิกแล้ว' }
+
+const statusLabel = computed(() => ({
+  idle: tr('ยังไม่เริ่ม', 'Not started'),
+  importing: tr('กำลังบันทึกชุดข้อมูล', 'Uploading dataset'),
+  submitting: tr('กำลังส่งงาน', 'Submitting job'),
+  queued: tr('รอคิว', 'Queued'),
+  running: tr('กำลังคำนวณ', 'Solving'),
+  loadingResult: tr('กำลังโหลดผล', 'Loading result'),
+  succeeded: tr('สำเร็จ', 'Succeeded'),
+  failed: tr('ล้มเหลว', 'Failed'),
+  cancelled: tr('ยกเลิกแล้ว', 'Cancelled'),
+})[status.value])
 </script>
 
 <template>
   <div class="workspace">
-  <WorkflowHeader title="จัดตารางอัตโนมัติ" description="กำหนดเงื่อนไขพิเศษ 2 ข้อก่อนเริ่มคำนวณ ระบบใช้ข้อบังคับพื้นฐาน H1–H8 ทุกครั้ง" />
+  <WorkflowHeader
+    :title="tr('จัดตารางอัตโนมัติ', 'Generate Timetable')"
+    :description="tr('กำหนดเงื่อนไขพิเศษ 2 ข้อก่อนเริ่มคำนวณ ระบบใช้ข้อบังคับพื้นฐาน H1–H8 ทุกครั้ง', 'Select 2 special conditions before solving. Mandatory constraints H1–H8 are always enforced.')"
+  />
   <div class="grid gap-4 xl:grid-cols-[1.3fr_1fr]">
 
   <section class="card">
-    <div class="flex flex-wrap items-center justify-between gap-2"><h2 class="text-lg font-bold">เงื่อนไขพิเศษ</h2><span class="status-chip" :class="chosen.length === 2 ? 'bg-emerald-50 text-primary-700' : 'bg-amber-50 text-amber-800'">เลือกแล้ว {{ chosen.length }}/2</span></div>
-    <div class="mt-3 h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-full rounded-full bg-primary-600" :style="{width: Math.min(chosen.length / 2, 1) * 100 + '%'}"></div></div>
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 class="text-lg font-bold">{{ tr('เงื่อนไขพิเศษ', 'Special Conditions') }}</h2>
+      <span class="status-chip" :class="chosen.length === 2 ? 'bg-emerald-50 text-primary-700' : 'bg-amber-50 text-amber-800'">{{ tr('เลือกแล้ว', 'Selected') }} {{ chosen.length }}/2</span>
+    </div>
+    <div class="mt-3 h-2 overflow-hidden rounded-full bg-slate-100"><div class="h-full rounded-full bg-primary-600" :style="{width: Math.min(chosen.length / 2, 1) * 100 + '%'}"></div></div>
     <label v-for="r in RULES" :key="r.id" class="mt-3 flex cursor-pointer items-center gap-3 rounded-xl border p-4 transition-colors" :class="rules[r.id] ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200 hover:bg-slate-50'">
       <span class="icon-tile !size-10 !bg-white border border-slate-200 font-bold">{{ r.id }}</span>
       <span class="min-w-0 flex-1"><span class="font-bold">{{ r.title }}</span><span class="block text-sm text-slate-600">{{ r.desc }}</span></span>
       <input v-model="rules[r.id]" type="checkbox" class="size-5 shrink-0 accent-emerald-700" :disabled="busy || (!rules[r.id] && chosen.length >= 2)" />
     </label>
-    <p v-if="chosen.length !== 2" class="mt-2 text-sm text-amber-700">โจทย์ให้จับสลาก 2 ข้อ ตรวจว่าเลือกตรงกับที่กรรมการประกาศ</p>
+    <p v-if="chosen.length !== 2" class="mt-2 text-sm text-amber-700">{{ tr('โจทย์ให้จับสลาก 2 ข้อ ตรวจว่าเลือกตรงกับที่กรรมการประกาศ', 'Please select exactly 2 conditions matching the competition draw.') }}</p>
   </section>
 
   <section class="card self-start">
-    <div class="flex items-center gap-3"><span class="icon-tile"><Cpu class="size-6" /></span><div><h2 class="text-lg font-bold">การประมวลผล</h2><p class="text-sm text-slate-500">ติดตามสถานะจากตัวจัดตาราง</p></div></div>
+    <div class="flex items-center gap-3">
+      <span class="icon-tile"><Cpu class="size-6" /></span>
+      <div>
+        <h2 class="text-lg font-bold">{{ tr('การประมวลผล', 'Solver Status') }}</h2>
+        <p class="text-sm text-slate-500">{{ tr('ติดตามสถานะจากตัวจัดตาราง', 'Track live solver progress') }}</p>
+      </div>
+    </div>
     <div class="mt-4 flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
       <CheckCircle2 v-if="status === 'succeeded'" class="size-7 text-primary-700" /><AlertTriangle v-else-if="status === 'failed'" class="size-7 text-red-600" /><Clock v-else class="size-7 text-slate-500" :class="{ 'motion-safe:animate-pulse': busy }" />
-      <div><div role="status" aria-atomic="true"><p class="font-bold">{{ LABEL[status] }}</p><p v-if="activity" class="mt-1 text-sm text-slate-700">{{ activity }}</p></div><p v-if="status !== 'idle'" class="text-sm text-slate-500">เวลารวม {{ elapsed }} วินาที</p></div>
+      <div>
+        <div role="status" aria-atomic="true">
+          <p class="font-bold">{{ statusLabel }}</p>
+          <p v-if="activity" class="mt-1 text-sm text-slate-700">{{ activity }}</p>
+        </div>
+        <p v-if="status !== 'idle'" class="text-sm text-slate-500">{{ tr('เวลารวม', 'Elapsed') }} {{ elapsed }} {{ tr('วินาที', 's') }}</p>
+      </div>
     </div>
     <details v-if="submittedFiles.length" class="mt-3 rounded-lg border border-slate-200 px-3 py-2 text-sm">
-      <summary class="cursor-pointer font-semibold">ข้อมูลที่ใช้ในงานนี้ · {{ submittedFiles.length }} ไฟล์</summary>
+      <summary class="cursor-pointer font-semibold">{{ tr('ข้อมูลที่ใช้ในงานนี้', 'Dataset used for this run') }} · {{ submittedFiles.length }} {{ tr('ไฟล์', 'files') }}</summary>
       <ul class="mt-2 divide-y divide-slate-100">
         <li v-for="item in submittedFiles" :key="item.file" class="flex flex-wrap justify-between gap-2 py-1">
-          <span>{{ item.label }} · {{ item.file }}</span><span>{{ item.count }} แถว</span>
+          <span>{{ typeLabel(item.key) }} · {{ item.file }}</span><span>{{ item.count }} {{ tr('แถว', 'rows') }}</span>
         </li>
       </ul>
     </details>
     <div class="mt-4 flex flex-wrap items-center gap-3">
-      <button class="btn" :disabled="!store.ready || busy || cancelling || chosen.length !== 2" @click="start">{{ status === 'failed' ? 'ลองใหม่' : 'เริ่มจัดตาราง' }}</button>
-      <button v-if="jobId && ['queued', 'running'].includes(status)" class="btn-ghost" :disabled="cancelling" @click="cancel">ยกเลิก</button>
+      <button class="btn" :disabled="!store.ready || busy || cancelling || chosen.length !== 2" @click="start">{{ status === 'failed' ? tr('ลองใหม่', 'Retry') : tr('เริ่มจัดตาราง', 'Start Scheduling') }}</button>
+      <button v-if="jobId && ['queued', 'running'].includes(status)" class="btn-ghost" :disabled="cancelling" @click="cancel">{{ tr('ยกเลิก', 'Cancel') }}</button>
     </div>
-    <p v-if="!store.ready" class="mt-2 text-sm text-amber-700">ต้องนำเข้าครบ 7 ไฟล์และไม่มีข้อผิดพลาดก่อน <RouterLink to="/validate" class="underline">ตรวจสอบข้อมูล</RouterLink></p>
-    <p v-if="status === 'queued' && queuePosition > 0" class="mt-2 text-sm text-slate-700">ลำดับคิว {{ queuePosition }} · รอมา {{ queueSeconds }} วินาที</p>
-    <p v-else-if="status === 'queued' && queueSeconds != null" class="mt-2 text-sm text-slate-700">รอเริ่มคำนวณ {{ queueSeconds }} วินาที</p>
-    <p v-if="status === 'running' && runningSeconds != null" class="mt-2 text-sm text-slate-700">รอคิว {{ queueSeconds }} วินาที · กำลังคำนวณ {{ runningSeconds }} วินาที</p>
-    <ActionModal v-if="error" error>{{ error }}</ActionModal>
-    <p v-if="solver?.solverStatus" class="mt-2">ผลจากตัวจัดตาราง <strong>{{ solver.solverStatus }}</strong></p>
-    <p v-if="Number.isFinite(solver?.elapsedMs)" class="mt-1 text-sm text-slate-600">เวลาคำนวณจากเซิร์ฟเวอร์ {{ (solver.elapsedMs / 1000).toFixed(2) }} วินาที</p>
+    <p v-if="!store.ready" class="mt-2 text-sm text-amber-700">{{ tr('ต้องนำเข้าครบ 7 ไฟล์และไม่มีข้อผิดพลาดก่อน', 'Upload all 7 files with zero errors first.') }} <RouterLink to="/validate" class="underline">{{ tr('ตรวจสอบข้อมูล', 'Validate Data') }}</RouterLink></p>
+    <p v-if="status === 'queued' && queuePosition > 0" class="mt-2 text-sm text-slate-700">{{ tr(`ลำดับคิว ${queuePosition} · รอมา ${queueSeconds} วินาที`, `Queue position ${queuePosition} · waiting ${queueSeconds}s`) }}</p>
+    <p v-else-if="status === 'queued' && queueSeconds != null" class="mt-2 text-sm text-slate-700">{{ tr(`รอเริ่มคำนวณ ${queueSeconds} วินาที`, `Waiting to start (${queueSeconds}s)`) }}</p>
+    <p v-if="status === 'running' && runningSeconds != null" class="mt-2 text-sm text-slate-700">{{ tr(`รอคิว ${queueSeconds} วินาที · กำลังคำนวณ ${runningSeconds} วินาที`, `Queued ${queueSeconds}s · solving ${runningSeconds}s`) }}</p>
+    <ActionModal v-if="error" error @close="error = ''">{{ error }}</ActionModal>
+    <p v-if="solver?.solverStatus" class="mt-2">{{ tr('ผลจากตัวจัดตาราง', 'Solver status:') }} <strong>{{ solver.solverStatus }}</strong></p>
+    <p v-if="Number.isFinite(solver?.elapsedMs)" class="mt-1 text-sm text-slate-600">{{ tr('เวลาคำนวณจากเซิร์ฟเวอร์', 'Server solve time:') }} {{ (solver.elapsedMs / 1000).toFixed(2) }} {{ tr('วินาที', 's') }}</p>
     <ul v-if="solver?.diagnosis?.length || importIssues.length" class="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">
       <li v-for="(item, index) in [...importIssues, ...(solver?.diagnosis ?? [])]" :key="index">{{ item.message ?? item }}<span v-if="item.fix"> · {{ item.fix }}</span></li>
     </ul>
-    <RouterLink v-if="importIssues.length" to="/validate" class="mt-2 inline-block text-primary-700 underline">กลับไปตรวจสอบข้อมูล</RouterLink>
-    <p v-if="submitted.length" class="mt-1 text-sm text-slate-600">เงื่อนไขที่ส่ง {{ submitted.join(', ') }} · Seed {{ solver?.seed ?? seed }}</p>
-    <p v-if="scheduleId && changedRules" class="mt-2 text-sm text-amber-700">ตารางนี้ใช้เงื่อนไขชุดก่อนหน้า กดเริ่มจัดตารางเพื่อใช้ชุดที่เลือกใหม่</p>
-    <RouterLink v-if="status === 'succeeded'" :to="{ path: '/timetable', query: { scheduleId } }" class="btn mt-3">ดูตารางเรียน</RouterLink>
+    <RouterLink v-if="importIssues.length" to="/validate" class="mt-2 inline-block text-primary-700 underline">{{ tr('กลับไปตรวจสอบข้อมูล', 'Return to Validation') }}</RouterLink>
+    <p v-if="submitted.length" class="mt-1 text-sm text-slate-600">{{ tr('เงื่อนไขที่ส่ง', 'Rules:') }} {{ submitted.join(', ') }} · Seed {{ solver?.seed ?? seed }}</p>
+    <p v-if="scheduleId && changedRules" class="mt-2 text-sm text-amber-700">{{ tr('ตารางนี้ใช้เงื่อนไขชุดก่อนหน้า กดเริ่มจัดตารางเพื่อใช้ชุดที่เลือกใหม่', 'The displayed schedule used earlier rules. Run again to apply your updated selection.') }}</p>
+    <RouterLink v-if="status === 'succeeded'" :to="{ path: '/timetable', query: { scheduleId } }" class="btn mt-3">{{ tr('ดูตารางเรียน', 'Open Timetable') }}</RouterLink>
   </section>
   </div>
   </div>

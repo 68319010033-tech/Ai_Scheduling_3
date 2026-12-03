@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
+import { tr } from '../lib/preferences'
 
 const DEFAULT_TIMEOUT_MS = 60_000
 
@@ -21,7 +22,7 @@ async function requestJson(path, options = {}) {
   try {
     response = await fetch(path, { ...options, signal: controller.signal, credentials: 'same-origin' })
   } catch (cause) {
-    if (timedOut) throw Object.assign(new Error('เซิร์ฟเวอร์ตอบสนองช้าเกินกำหนด กรุณาลองอีกครั้ง'), { code: 'TIMEOUT' })
+    if (timedOut) throw Object.assign(new Error(tr('เซิร์ฟเวอร์ตอบสนองช้าเกินกำหนด กรุณาลองอีกครั้ง', 'Server request timed out. Please try again.')), { code: 'TIMEOUT' })
     throw cause
   } finally {
     clearTimeout(timer)
@@ -34,7 +35,7 @@ async function requestJson(path, options = {}) {
       status: response.status, code: data?.error?.code,
     })
   }
-  if (!data) throw new Error('API ไม่ได้ส่งข้อมูล JSON')
+  if (!data) throw new Error(tr('API ไม่ได้ส่งข้อมูล JSON', 'API did not return JSON'))
   return data
 }
 
@@ -77,7 +78,7 @@ export const useAuth = defineStore('auth', () => {
       })
       .catch((error) => {
         if (error.status !== 401) {
-          sessionError.value = 'ตรวจสอบการเข้าสู่ระบบไม่ได้ กรุณาลองเข้าสู่ระบบอีกครั้ง'
+          sessionError.value = tr('ตรวจสอบการเข้าสู่ระบบไม่ได้ กรุณาลองเข้าสู่ระบบอีกครั้ง', 'Could not verify session. Please sign in again.')
           initialization = null
         }
       })
@@ -94,7 +95,7 @@ export const useAuth = defineStore('auth', () => {
 
   async function signIn(mode, credentials) {
     const data = await postAuth(mode, credentials)
-    if (!data.user?.id) throw new Error('API ไม่ได้ส่งข้อมูลบัญชี')
+    if (!data.user?.id) throw new Error(tr('API ไม่ได้ส่งข้อมูลบัญชี', 'API did not return account details'))
     revision++
     user.value = data.user
     sessionError.value = ''

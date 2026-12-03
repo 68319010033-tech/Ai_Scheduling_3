@@ -10,7 +10,7 @@
   --color-primary-900: #064e3b;
 }
 
-body { background: #f4f8f6; color: #1e293b; line-height: 1.7; }
+body { background: #f4f8f6; color: #1e293b; line-height: 1.7; transition: background-color .2s ease, color .2s ease; }
 h1, h2, h3 { color: #064e3b; line-height: 1.35; }
 :focus-visible { outline: 2px solid #047857; outline-offset: 4px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
@@ -32,3 +32,311 @@ h1, h2, h3 { color: #064e3b; line-height: 1.35; }
 .workspace .empty-state { @apply mt-4 rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center sm:p-12; }
 .workspace .icon-tile { @apply inline-flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary-50 text-primary-700; }
 .workspace .status-chip { @apply inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold; }
+
+/* ============================================================================
+   Dark Mode — High-contrast surfaces; formal/print tables remain crisp white.
+   ============================================================================ */
+:root[data-theme="dark"] {
+  --pref-track-bg: #182724;
+  --pref-border: #2c433d;
+  --pref-muted: #cbd5e1;
+  --pref-btn-bg: #182724;
+  --pref-btn-hover: #213631;
+  --pref-text: #f1f5f9;
+}
+
+:root[data-theme="dark"] body {
+  background: #0b1412;
+  color: #e2e8f0;
+}
+
+:root[data-theme="dark"] h1,
+:root[data-theme="dark"] h2,
+:root[data-theme="dark"] h3 {
+  color: #d1fae5;
+}
+
+:root[data-theme="dark"] :focus-visible {
+  outline-color: #34d399;
+}
+
+/* Primary containers & dialogs */
+:root[data-theme="dark"] .card,
+:root[data-theme="dark"] .workspace .card,
+:root[data-theme="dark"] .workspace .metric,
+:root[data-theme="dark"] .workspace .action-bar,
+:root[data-theme="dark"] .workspace .empty-state,
+:root[data-theme="dark"] .auth-panel,
+:root[data-theme="dark"] dialog {
+  background-color: #13201d;
+  border-color: #273c37;
+  color: #e2e8f0;
+}
+
+:root[data-theme="dark"] dialog::backdrop {
+  background: rgba(2, 6, 23, 0.72);
+}
+
+/* Utility surface overrides (excluding white paper / formal / print tables) */
+:root[data-theme="dark"] .bg-white:not(.timetable-formal):not(.timetable-print):not(.hero-primary-btn) {
+  background-color: #13201d;
+}
+
+:root[data-theme="dark"] .bg-slate-50 {
+  background-color: #192925;
+}
+
+:root[data-theme="dark"] .bg-slate-100 {
+  background-color: #1e312c;
+}
+
+:root[data-theme="dark"] .hover\:bg-slate-50:hover,
+:root[data-theme="dark"] .hover\:bg-slate-100:hover,
+:root[data-theme="dark"] .hover\:bg-slate-200:hover {
+  background-color: #233833;
+}
+
+:root[data-theme="dark"] .hover\:bg-primary-50:hover {
+  background-color: rgba(16, 185, 129, 0.16);
+}
+
+/* Borders & dividers */
+:root[data-theme="dark"] .border-slate-100,
+:root[data-theme="dark"] .border-slate-200,
+:root[data-theme="dark"] .border-slate-300,
+:root[data-theme="dark"] .border-emerald-100 {
+  border-color: #2a403a;
+}
+
+:root[data-theme="dark"] .border-emerald-200,
+:root[data-theme="dark"] .border-emerald-300 {
+  border-color: rgba(52, 211, 153, 0.38);
+}
+
+:root[data-theme="dark"] .border-amber-200 {
+  border-color: rgba(251, 191, 36, 0.38);
+}
+
+:root[data-theme="dark"] .border-red-300 {
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+:root[data-theme="dark"] .border-green-200 {
+  border-color: rgba(52, 211, 153, 0.38);
+}
+
+:root[data-theme="dark"] .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+:root[data-theme="dark"] .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #243833;
+}
+
+/* Typography contrast */
+:root[data-theme="dark"] .text-slate-800,
+:root[data-theme="dark"] .text-slate-700 {
+  color: #e2e8f0;
+}
+
+:root[data-theme="dark"] .text-slate-600 {
+  color: #cbd5e1;
+}
+
+:root[data-theme="dark"] .text-slate-500,
+:root[data-theme="dark"] .text-slate-400 {
+  color: #94a3b8;
+}
+
+:root[data-theme="dark"] .text-primary-900,
+:root[data-theme="dark"] .text-emerald-950 {
+  color: #d1fae5;
+}
+
+:root[data-theme="dark"] .text-primary-700,
+:root[data-theme="dark"] .text-emerald-700,
+:root[data-theme="dark"] .text-green-800 {
+  color: #6ee7b7;
+}
+
+:root[data-theme="dark"] .text-amber-700,
+:root[data-theme="dark"] .text-amber-800,
+:root[data-theme="dark"] .text-amber-900 {
+  color: #fcd34d;
+}
+
+:root[data-theme="dark"] .text-red-600,
+:root[data-theme="dark"] .text-red-700,
+:root[data-theme="dark"] .text-red-800 {
+  color: #fca5a5;
+}
+
+/* Semantic status tint boxes */
+:root[data-theme="dark"] .bg-primary-50,
+:root[data-theme="dark"] .bg-emerald-50,
+:root[data-theme="dark"] .bg-green-50 {
+  background-color: rgba(16, 185, 129, 0.14);
+}
+
+:root[data-theme="dark"] .bg-emerald-100 {
+  background-color: rgba(16, 185, 129, 0.24);
+}
+
+:root[data-theme="dark"] .bg-amber-50 {
+  background-color: rgba(245, 158, 11, 0.15);
+}
+
+:root[data-theme="dark"] .bg-red-50 {
+  background-color: rgba(239, 68, 68, 0.16);
+}
+
+:root[data-theme="dark"] .bg-sky-50 {
+  background-color: rgba(14, 165, 233, 0.16);
+}
+
+:root[data-theme="dark"] .text-sky-950,
+:root[data-theme="dark"] .text-sky-700 {
+  color: #7dd3fc;
+}
+
+:root[data-theme="dark"] .workspace .icon-tile {
+  background-color: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+
+:root[data-theme="dark"] .workspace .icon-tile.\!bg-white {
+  background-color: #1a2d28 !important;
+}
+
+/* Buttons */
+:root[data-theme="dark"] .btn {
+  background-color: #059669;
+  color: #ffffff;
+}
+
+:root[data-theme="dark"] .btn:hover:not(:disabled) {
+  background-color: #10b981;
+}
+
+:root[data-theme="dark"] .btn-ghost {
+  background-color: #182724;
+  border-color: #334d46;
+  color: #e2e8f0;
+}
+
+:root[data-theme="dark"] .btn-ghost:hover:not(:disabled) {
+  background-color: #213631;
+}
+
+:root[data-theme="dark"] .hero-primary-btn {
+  background-color: #ffffff !important;
+  border-color: #ffffff !important;
+  color: #064e3b !important;
+}
+
+:root[data-theme="dark"] .hero-primary-btn:hover {
+  background-color: #ecfdf5 !important;
+}
+
+/* Inputs, selects & login form fields */
+:root[data-theme="dark"] input:not([type="checkbox"]):not([type="file"]),
+:root[data-theme="dark"] select,
+:root[data-theme="dark"] .auth-input {
+  background-color: #0f1a17;
+  border-color: #334d46;
+  color: #f1f5f9;
+}
+
+:root[data-theme="dark"] input::placeholder {
+  color: #94a3b8;
+}
+
+:root[data-theme="dark"] select option {
+  background-color: #13201d;
+  color: #f1f5f9;
+}
+
+:root[data-theme="dark"] .read-only\:bg-slate-50:read-only {
+  background-color: #192925;
+}
+
+/* Colorful timetable grid in dark mode (lesson cells retain readable pastel chips) */
+:root[data-theme="dark"] .timetable-grid:not(.timetable-formal) {
+  background: #13201d;
+  color: #e2e8f0;
+}
+
+:root[data-theme="dark"] .timetable-grid:not(.timetable-formal) th,
+:root[data-theme="dark"] .timetable-grid:not(.timetable-formal) td {
+  border-color: #2b423c;
+}
+
+:root[data-theme="dark"] .timetable-grid:not(.timetable-formal) thead th,
+:root[data-theme="dark"] .timetable-grid:not(.timetable-formal) tbody th,
+:root[data-theme="dark"] .timetable-grid:not(.timetable-formal) .grid-break {
+  background: #192925;
+  color: #e2e8f0;
+}
+
+:root[data-theme="dark"] .timetable-grid:not(.timetable-formal) .grid-slot-valid {
+  background: rgba(16, 185, 129, 0.2) !important;
+  box-shadow: inset 0 0 0 2px #34d399;
+}
+
+:root[data-theme="dark"] .timetable-grid:not(.timetable-formal) .grid-slot-valid:hover,
+:root[data-theme="dark"] .timetable-grid:not(.timetable-formal) .grid-slot-hover {
+  background: rgba(16, 185, 129, 0.32) !important;
+  box-shadow: inset 0 0 0 2.5px #6ee7b7;
+}
+
+:root[data-theme="dark"] .timetable-grid:not(.timetable-formal) .grid-slot-blocked {
+  background: rgba(239, 68, 68, 0.16) !important;
+}
+
+/* Keep formal monochrome tables, print sheets, and PNG captures strictly white paper */
+:root[data-theme="dark"] .timetable-formal,
+:root[data-theme="dark"] .capturing-png .timetable-grid,
+:root[data-theme="dark"] .timetable-print,
+:root[data-theme="dark"] .timetable-print * {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] .timetable-formal,
+:root[data-theme="dark"] .capturing-png .timetable-grid {
+  background: #ffffff !important;
+  color: #111111 !important;
+}
+
+:root[data-theme="dark"] .timetable-formal th,
+:root[data-theme="dark"] .timetable-formal td {
+  border-color: #555555 !important;
+  color: #111111 !important;
+}
+
+:root[data-theme="dark"] .timetable-formal thead th,
+:root[data-theme="dark"] .timetable-formal tbody th,
+:root[data-theme="dark"] .timetable-formal .grid-break {
+  background: #ffffff !important;
+  color: #111111 !important;
+}
+
+:root[data-theme="dark"] .capturing-png .timetable-grid:not(.timetable-formal) th,
+:root[data-theme="dark"] .capturing-png .timetable-grid:not(.timetable-formal) td {
+  border-color: #cbd5e1 !important;
+  color: #1e293b !important;
+}
+
+:root[data-theme="dark"] .capturing-png .timetable-grid:not(.timetable-formal) thead th,
+:root[data-theme="dark"] .capturing-png .timetable-grid:not(.timetable-formal) tbody th,
+:root[data-theme="dark"] .capturing-png .timetable-grid:not(.timetable-formal) .grid-break {
+  background: #f1f5f9 !important;
+  color: #1e293b !important;
+}
+
+@media print {
+  :root[data-theme="dark"] body,
+  :root[data-theme="dark"] .timetable-print,
+  :root[data-theme="dark"] .timetable-print h1,
+  :root[data-theme="dark"] .timetable-print th,
+  :root[data-theme="dark"] .timetable-print td {
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+}

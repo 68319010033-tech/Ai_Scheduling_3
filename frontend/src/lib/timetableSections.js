@@ -1,3 +1,5 @@
+import { dayName, modeLabel } from './preferences'
+
 export function timetableNames(tables) {
   return {
     group: Object.fromEntries((tables.student_group ?? []).map((r) => [r.group_id, r.group_name])),
@@ -9,8 +11,13 @@ export function timetableNames(tables) {
 
 export const KEY = { group: 'group_id', teacher: 'teacher_id', room: 'room_id' }
 export const MODES = [['group', 'กลุ่มเรียน'], ['teacher', 'ครู'], ['room', 'ห้อง']]
+
+export function getModes() {
+  return ['group', 'teacher', 'room'].map((kind) => [kind, modeLabel(kind)])
+}
+
 export function timetableSections(rows, names) {
-  return MODES.map(([kind, label]) => {
+  return getModes().map(([kind, label]) => {
     const grouped = new Map()
     for (const row of rows) {
       const id = row[KEY[kind]]
@@ -31,3 +38,5 @@ export function timetableSections(rows, names) {
     }
   })
 }
+
+export { dayName }
