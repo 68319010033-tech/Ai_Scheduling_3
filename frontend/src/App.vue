@@ -1,7 +1,7 @@
 <script setup>
 import { ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
-import { LayoutDashboard, Upload, ShieldCheck, Cpu, CalendarDays, Download, Menu, X, CalendarClock, LogOut } from 'lucide-vue-next'
+import { LayoutDashboard, Upload, ShieldCheck, Cpu, CalendarDays, Download, Menu, X, CalendarClock, LogOut, FolderOpen } from 'lucide-vue-next'
 import { useAuth } from './stores/auth'
 import { clearScheduleResult, scheduleResult } from './lib/scheduleResult'
 
@@ -34,6 +34,7 @@ const steps = [
   { to: '/generate', label: 'จัดตาราง', icon: Cpu },
   { to: '/timetable', label: 'ตารางเรียน', icon: CalendarDays },
   { to: '/export', label: 'ส่งออก', icon: Download },
+  { to: '/library', label: 'คลังข้อมูลและตาราง', icon: FolderOpen },
 ]
 </script>
 
