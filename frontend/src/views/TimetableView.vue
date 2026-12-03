@@ -426,7 +426,7 @@ async function onDragEnd({ blockId, day, period, targetBlockId }) {
 
   // ปล่อยลงช่องว่างที่ขัดเงื่อนไข → แสดงสาเหตุ
   if (dragged) {
-    blockedMessage.value = explainBlockedSlot({
+    blockedMessage.value = blockedReasons.value[`${day}|${period}`] || explainBlockedSlot({
       block: dragged,
       day,
       period,
