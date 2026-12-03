@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { useDataset } from '../stores/dataset'
-import { fetchSchedule, inputTables, readJson, scheduleResult } from '../lib/scheduleResult'
+import { fetchSchedule, inputTables, readJson, saveScheduleResult } from '../lib/scheduleResult'
 
 const store = useDataset()
 const RULES = [
@@ -73,7 +73,7 @@ async function check(signal) {
       const result = await fetchSchedule(d.scheduleId, { signal })
       if (signal.aborted) return
       const request = JSON.parse(lastRequest.body)
-      scheduleResult.value = { ...result, id: d.scheduleId, rules: request.rules, tables: request.tables, name: `ตาราง ${d.scheduleId}` }
+      saveScheduleResult({ ...result, id: d.scheduleId, rules: request.rules, tables: request.tables, name: `ตาราง ${d.scheduleId}` })
       scheduleId.value = d.scheduleId
     }
     lastRequest = null

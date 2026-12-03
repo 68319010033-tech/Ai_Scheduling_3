@@ -28,27 +28,57 @@ export const useDataset = defineStore('dataset', () => {
     catch { saveError.value = true }
   }, { deep: true })
 
-  function setTable(type, t) { tables.value[type] = t }
-  function removeTable(type) { delete tables.value[type] }
+  function setTable(type, t) {
+    tables.value[type] = t
+    undoStack.value = []
+  }
+  function removeTable(type) {
+    delete tables.value[type]
+    undoStack.value = []
+  }
   function clearAll() { tables.value = {}; log.value = []; undoStack.value = [] }
 
-  function editCell(type, i, col, value) {
-    const row = tables.value[type].rows[i]
-    const old = row[col]
-    if (old === value) return
-    undoStack.value.push({ type, i, col, old })
+  function recordChange(action, field, original, corrected, reason) {
+    undoStack.value.push(action)
     log.value.push({
-      file: TYPES[type].file, row_or_id: `แถว ${i + 1}`, field: col, original_value: old, corrected_value: value,
-      reason: 'ผู้แข่งขันแก้ไขในหน้าตรวจสอบข้อมูล', committee_confirmation: '',
+      file: TYPES[action.type].file, row_or_id: `แถว ${action.i + 1}`, field,
+      original_value: original, corrected_value: corrected, reason, committee_confirmation: '',
     })
+  }
+
+  function editCell(type, i, col, value) {
+    const row = tables.value[type]?.rows[i]
+    if (!row || row[col] === value) return
+    recordChange({ kind: 'edit', type, i, col, old: row[col] }, col, row[col], value, 'ผู้แข่งขันแก้ไขในหน้าตรวจสอบข้อมูล')
     row[col] = value
   }
+
+  function addRow(type) {
+    const table = tables.value[type]
+    if (!table) return
+    const i = table.rows.length
+    const row = Object.fromEntries(table.columns.map((column) => [column, '']))
+    table.rows.push(row)
+    recordChange({ kind: 'add', type, i }, '*', '', JSON.stringify(row), 'ผู้แข่งขันเพิ่มแถวในหน้าตรวจสอบข้อมูล')
+    return i
+  }
+
+  function removeRow(type, i) {
+    const rows = tables.value[type]?.rows
+    if (!rows?.[i]) return
+    const [row] = rows.splice(i, 1)
+    recordChange({ kind: 'remove', type, i, row }, '*', JSON.stringify(row), '', 'ผู้แข่งขันลบแถวในหน้าตรวจสอบข้อมูล')
+  }
+
   function undo() {
     const u = undoStack.value.pop()
     if (!u) return
-    tables.value[u.type].rows[u.i][u.col] = u.old
+    const rows = tables.value[u.type].rows
+    if (u.kind === 'add') rows.splice(u.i, 1)
+    else if (u.kind === 'remove') rows.splice(u.i, 0, u.row)
+    else rows[u.i][u.col] = u.old
     log.value.pop()
   }
 
-  return { tables, log, issues, errors, warnings, summary, allFilesReady, ready, saveError, undoStack, setTable, removeTable, clearAll, editCell, undo }
+  return { tables, log, issues, errors, warnings, summary, allFilesReady, ready, saveError, undoStack, setTable, removeTable, clearAll, editCell, addRow, removeRow, undo }
 })

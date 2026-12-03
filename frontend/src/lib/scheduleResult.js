@@ -1,7 +1,29 @@
-import { shallowRef } from 'vue'
+import { readonly, shallowRef } from 'vue'
 import { COLS } from './checkSchedule'
 
-export const scheduleResult = shallowRef(null)
+const STORAGE_KEY = 'ai60-schedule-v1'
+function restoreSchedule() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(STORAGE_KEY))
+    return Array.isArray(saved?.rows) && saved.rows.length && typeof saved.name === 'string' ? saved : null
+  } catch { return null }
+}
+
+const currentResult = shallowRef(restoreSchedule())
+export const scheduleResult = readonly(currentResult)
+const storageError = shallowRef(false)
+export const scheduleStorageError = readonly(storageError)
+
+export function saveScheduleResult(result) {
+  currentResult.value = result
+  try {
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(result))
+    storageError.value = false
+  } catch {
+    storageError.value = true
+    try { sessionStorage.removeItem(STORAGE_KEY) } catch { /* storage is unavailable */ }
+  }
+}
 
 export const inputTables = (store) =>
   Object.fromEntries(Object.entries(store.tables).map(([key, table]) => [key, table.rows]))

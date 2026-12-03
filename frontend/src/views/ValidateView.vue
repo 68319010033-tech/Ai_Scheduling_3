@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
-import { AlertTriangle, CheckCircle2, Download, Undo2, XCircle } from 'lucide-vue-next'
+import { AlertTriangle, CheckCircle2, Download, Plus, Trash2, Undo2, XCircle } from 'lucide-vue-next'
 import { useDataset } from '../stores/dataset'
 import { TYPES, TYPE_KEYS } from '../lib/schema'
 import { downloadBlob, downloadCsv } from '../lib/csv'
@@ -53,17 +53,38 @@ const rowsView = computed(() => {
 const pages = computed(() => Math.max(1, Math.ceil(rowsView.value.length / PAGE)))
 const pageRows = computed(() => rowsView.value.slice(page.value * PAGE, (page.value + 1) * PAGE))
 watch([tab, search], () => (page.value = 0))
+watch(pages, (count) => { page.value = Math.min(page.value, count - 1) })
 
-async function goTo(issue) {
-  tab.value = issue.type
+async function focusCell(type, row, column) {
+  tab.value = type
   search.value = ''
-  if (issue.row == null) return
-  page.value = Math.floor(issue.row / PAGE)
-  focusKey.value = `${issue.type}:${issue.row}:${issue.column}`
+  await nextTick()
+  page.value = Math.floor(row / PAGE)
+  focusKey.value = `${type}:${row}:${column}`
   await nextTick()
   const el = document.getElementById(`cell-${focusKey.value}`)
   el?.scrollIntoView({ block: 'center' })
   el?.focus()
+}
+
+function goTo(issue) {
+  if (issue.row == null) {
+    tab.value = issue.type
+    search.value = ''
+    return
+  }
+  return focusCell(issue.type, issue.row, issue.column ?? store.tables[issue.type]?.columns[0])
+}
+
+function addRow() {
+  const type = tab.value
+  const row = store.addRow(type)
+  if (row != null) return focusCell(type, row, store.tables[type].columns[0])
+}
+
+function deleteRow(index) {
+  const type = tab.value
+  if (window.confirm(`ลบแถว ${index + 1} จาก ${TYPES[type].file} หรือไม่`)) store.removeRow(type, index)
 }
 
 const cellClass = (i, c) => {
@@ -121,6 +142,7 @@ const LOG_COLS = ['file', 'row_or_id', 'field', 'original_value', 'corrected_val
     <div class="mt-3 flex flex-wrap items-center gap-2">
       <input v-model="search" type="search" placeholder="ค้นหาในตาราง" class="rounded-lg border border-slate-300 px-3 py-2" aria-label="ค้นหาในตาราง" />
       <button class="btn-ghost" :disabled="!store.undoStack.length" @click="store.undo()"><Undo2 class="h-4 w-4" />ย้อนกลับ</button>
+      <button class="btn-ghost" :disabled="!table" @click="addRow"><Plus class="h-4 w-4" />เพิ่มแถว</button>
       <button class="btn-ghost" :disabled="!store.log.length" @click="downloadCsv('CLEANSING_LOG.csv', LOG_COLS, store.log)"><Download class="h-4 w-4" />บันทึกการแก้ไข ({{ store.log.length }})</button>
       <button class="btn-ghost" :disabled="!store.ready || exporting" @click="exportCleaned"><Download class="h-4 w-4" />{{ exporting ? 'กำลังบีบอัด…' : 'ดาวน์โหลด CSV ฉบับแก้ไข 7 ไฟล์ (ZIP)' }}</button>
     </div>
@@ -133,6 +155,7 @@ const LOG_COLS = ['file', 'row_or_id', 'field', 'original_value', 'corrected_val
           <tr>
             <th class="px-2 py-2 text-right text-slate-500">#</th>
             <th v-for="c in table.columns" :key="c" class="px-2 py-2 text-left">{{ c }}</th>
+            <th scope="col" class="px-2 py-2 text-center">จัดการ</th>
           </tr>
         </thead>
         <tbody>
@@ -140,6 +163,9 @@ const LOG_COLS = ['file', 'row_or_id', 'field', 'original_value', 'corrected_val
             <td class="px-2 py-1 text-right text-slate-400">{{ i + 1 }}</td>
             <td v-for="c in table.columns" :key="c" class="p-0.5">
               <input :id="`cell-${tab}:${i}:${c}`" :value="row[c]" class="w-full min-w-24 rounded px-2 py-1" :class="cellClass(i, c)" :aria-label="`${c} แถว ${i + 1}`" @change="store.editCell(tab, i, c, $event.target.value.trim())" />
+            </td>
+            <td class="px-2 text-center">
+              <button type="button" :aria-label="`ลบแถว ${i + 1}`" class="rounded-md p-2 text-red-700 hover:bg-red-50" @click="deleteRow(i)"><Trash2 class="h-4 w-4" /></button>
             </td>
           </tr>
         </tbody>

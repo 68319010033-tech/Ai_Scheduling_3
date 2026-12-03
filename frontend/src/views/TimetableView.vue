@@ -1,14 +1,15 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import TimetableGrid from '../components/TimetableGrid.vue'
 import TimetablePrint from '../components/TimetablePrint.vue'
 import { useDataset } from '../stores/dataset'
 import { downloadBlob, readCsvFile } from '../lib/csv'
 import { COLS } from '../lib/checkSchedule'
-import { fetchSchedule, inputTables, scheduleResult } from '../lib/scheduleResult'
+import { fetchSchedule, inputTables, saveScheduleResult, scheduleResult, scheduleStorageError } from '../lib/scheduleResult'
 
 const route = useRoute()
+const router = useRouter()
 const store = useDataset()
 const mode = ref('group') // group | teacher | room
 const selected = ref('')
@@ -105,7 +106,12 @@ async function pickFile(e) {
     }
     if (!p.rows.length) throw new Error('ไฟล์ไม่มีคาบเรียน')
     error.value = ''
-    scheduleResult.value = { rows: p.rows, name: f.name }
+    saveScheduleResult({ rows: p.rows, name: f.name, tables: store.ready ? JSON.parse(JSON.stringify(inputTables(store))) : null })
+    if ('scheduleId' in route.query) {
+      const query = { ...route.query }
+      delete query.scheduleId
+      await router.replace({ query })
+    }
   } catch (e) { error.value = `อ่าน CSV ไม่สำเร็จ · ${e.message}` }
 }
 watch(() => route.query.scheduleId, async (id, _, onCleanup) => {
@@ -117,7 +123,7 @@ watch(() => route.query.scheduleId, async (id, _, onCleanup) => {
   loading.value = true
   try {
     const result = await fetchSchedule(id, { signal: controller.signal })
-    if (!controller.signal.aborted) scheduleResult.value = { ...result, id, name: `ตาราง ${id}` }
+    if (!controller.signal.aborted) saveScheduleResult({ ...result, id, name: `ตาราง ${id}` })
   } catch (e) {
     if (!controller.signal.aborted) error.value = `โหลดตารางไม่สำเร็จ · ${e.message}`
   } finally {
@@ -139,6 +145,7 @@ watch(() => route.query.scheduleId, async (id, _, onCleanup) => {
     <span v-else-if="rows.length" class="text-sm text-slate-600">{{ sourceName }} · {{ rows.length }} คาบตามกลุ่มเรียน</span>
     <span v-else class="text-sm text-slate-500">ยังไม่มีตาราง</span>
     <p v-if="error" class="w-full rounded-lg bg-red-50 px-3 py-2 text-red-700" role="alert">{{ error }}</p>
+    <p v-if="scheduleStorageError" class="w-full text-sm text-amber-700" role="status">เบราว์เซอร์เก็บผลตารางไม่ได้ กรุณาส่งออกไฟล์ก่อนรีเฟรช</p>
   </section>
 
   <template v-if="rows.length && !loading">

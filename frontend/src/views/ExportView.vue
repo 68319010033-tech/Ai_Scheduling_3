@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useDataset } from '../stores/dataset'
 import { downloadCsv, readCsvFile } from '../lib/csv'
 import { COLS, checkSchedule } from '../lib/checkSchedule'
-import { inputTables, scheduleResult } from '../lib/scheduleResult'
+import { inputTables, saveScheduleResult, scheduleResult, scheduleStorageError } from '../lib/scheduleResult'
 import { downloadWorkbook } from '../lib/exportWorkbook'
 
 const store = useDataset()
@@ -12,6 +12,7 @@ const header = ref([])
 const name = ref('')
 const on = ref({ A: false, B: false, C: false, D: false, E: false })
 const snapshot = ref(null)
+const lockedRules = computed(() => Boolean(snapshot.value && scheduleResult.value?.id && choiceCount.value === 2))
 const error = ref('')
 const exporting = ref(false)
 const choiceCount = computed(() => Object.values(on.value).filter(Boolean).length)
@@ -48,9 +49,24 @@ async function pick(e) {
   try {
     const p = await readCsvFile(f)
     if (p.parseErrors.length) throw new Error(p.parseErrors.join(' · '))
-    snapshot.value = null
-    header.value = p.columns; rows.value = p.rows; name.value = f.name
+    if (p.rows.length && p.columns.length === COLS.length && COLS.every((key, i) => p.columns[i] === key)) {
+      saveScheduleResult({
+        rows: p.rows, name: f.name, rules: { ...on.value },
+        tables: store.ready ? JSON.parse(JSON.stringify(inputTables(store))) : null,
+      })
+    } else {
+      snapshot.value = null
+      header.value = p.columns; rows.value = p.rows; name.value = f.name
+    }
   } catch (e) { error.value = `อ่าน CSV ไม่สำเร็จ · ${e.message}` }
+}
+
+function chooseRule(id, enabled) {
+  on.value[id] = enabled
+  const result = scheduleResult.value
+  if (result && headerOk.value && rows.value === result.rows) {
+    saveScheduleResult({ ...result, rules: { ...on.value } })
+  }
 }
 </script>
 
@@ -61,7 +77,7 @@ async function pick(e) {
   <section class="card mt-4">
     <h2 class="text-lg font-semibold">เงื่อนไขพิเศษที่จับสลาก</h2>
     <div class="mt-1 flex flex-wrap gap-4">
-      <label v-for="id in ['A', 'B', 'C', 'D', 'E']" :key="id" class="flex items-center gap-2"><input v-model="on[id]" type="checkbox" :disabled="Boolean(snapshot)" class="h-4 w-4 accent-emerald-700" />{{ id }}</label>
+      <label v-for="id in ['A', 'B', 'C', 'D', 'E']" :key="id" class="flex items-center gap-2"><input :checked="on[id]" type="checkbox" :disabled="lockedRules" class="h-4 w-4 accent-emerald-700" @change="chooseRule(id, $event.target.checked)" />{{ id }}</label>
     </div>
     <div class="mt-3 flex flex-wrap items-center gap-3">
       <label class="btn-ghost cursor-pointer">เลือกไฟล์ output.csv<input type="file" accept=".csv" class="sr-only" @change="pick" /></label>
@@ -92,4 +108,5 @@ async function pick(e) {
     <span v-if="failed.length" class="text-sm text-red-700">แก้รายการที่ไม่ผ่านก่อนส่ง</span>
   </div>
   <p v-if="error" class="mt-2 rounded-lg bg-red-50 px-3 py-2 text-red-700" role="alert">{{ error }}</p>
+  <p v-if="scheduleStorageError" class="mt-2 text-sm text-amber-700" role="status">เบราว์เซอร์เก็บผลตารางไม่ได้ กรุณาส่งออกไฟล์ก่อนรีเฟรช</p>
 </template>
