@@ -174,6 +174,7 @@ function cleanupWindowListeners() {
   window.removeEventListener('pointermove', onWindowPointerMove)
   window.removeEventListener('pointerup', onWindowPointerUp)
   window.removeEventListener('pointercancel', onWindowPointerCancel)
+  window.removeEventListener('blur', onWindowBlur)
 }
 
 function onLessonPointerDown(e, lesson, block) {
@@ -197,10 +198,23 @@ function onLessonPointerDown(e, lesson, block) {
   window.addEventListener('pointermove', onWindowPointerMove)
   window.addEventListener('pointerup', onWindowPointerUp)
   window.addEventListener('pointercancel', onWindowPointerCancel)
+  window.addEventListener('blur', onWindowBlur)
+}
+
+function onWindowBlur() {
+  if (!pointerState) return
+  const wasStarted = pointerState.started
+  pointerState = null
+  cleanupWindowListeners()
+  if (wasStarted) emit('drag-cancel')
 }
 
 function onWindowPointerMove(e) {
   if (!pointerState || e.pointerId !== pointerState.pointerId) return
+  if (e.pointerType === 'mouse' && e.buttons === 0) {
+    onWindowBlur()
+    return
+  }
   const dist = Math.hypot(e.clientX - pointerState.startX, e.clientY - pointerState.startY)
   if (!pointerState.started && dist >= 6) {
     pointerState.started = true

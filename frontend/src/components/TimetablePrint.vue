@@ -27,7 +27,8 @@ function open() {
   search.value = ''
   checked.value = props.activeKey ? [props.activeKey] : props.sections.find((section) => section.mode === 'group')?.entries.filter((entry) => entry.rows.length).map((entry) => entry.key) ?? []
   error.value = ''
-  dialog.value.showModal()
+  finishPrint()
+  if (dialog.value && !dialog.value.open) dialog.value.showModal()
 }
 function toggleSection(entries, enabled) {
   const keys = new Set(entries.map((entry) => entry.key))
@@ -41,10 +42,12 @@ function summary(rows) {
   }))
 }
 function finishPrint() {
+  window.removeEventListener('afterprint', finishPrint)
+  window.removeEventListener('focus', finishPrint)
   printable.value = false
   busy.value = false
 }
-onBeforeUnmount(() => window.removeEventListener('afterprint', finishPrint))
+onBeforeUnmount(() => finishPrint())
 async function print() {
   if (!chosen.value.length || busy.value) return
   busy.value = true
@@ -54,9 +57,9 @@ async function print() {
     await nextTick()
     await document.fonts?.ready
     window.addEventListener('afterprint', finishPrint, { once: true })
+    window.addEventListener('focus', finishPrint, { once: true })
     window.print()
   } catch (cause) {
-    window.removeEventListener('afterprint', finishPrint)
     finishPrint()
     error.value = `เปิดตัวอย่างพิมพ์ไม่ได้ · ${cause.message}`
   }
@@ -65,7 +68,7 @@ async function print() {
 
 <template>
   <button type="button" class="btn-ghost" :disabled="disabled" @click="open">ส่งออก PDF</button>
-  <dialog ref="dialog" aria-labelledby="pdf-title" class="m-auto open:flex open:flex-col h-[min(40rem,92dvh)] w-[min(42rem,calc(100%-2rem))] overflow-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-800 shadow-xl backdrop:bg-slate-900/40">
+  <dialog ref="dialog" aria-labelledby="pdf-title" class="m-auto open:flex open:flex-col h-[min(40rem,92dvh)] w-[min(42rem,calc(100%-2rem))] overflow-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-800 shadow-xl backdrop:bg-slate-900/40" @close="finishPrint">
     <form method="dialog" class="flex items-start justify-between gap-4">
       <h2 id="pdf-title" class="text-xl font-semibold">เลือกตารางสำหรับ PDF</h2>
       <button class="btn-ghost !px-3 !py-1">ปิด</button>
