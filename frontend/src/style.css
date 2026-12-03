@@ -257,7 +257,19 @@ h1, h2, h3 { color: #064e3b; line-height: 1.35; }
   background-color: #192925;
 }
 
-/* Colorful timetable grid in dark mode (lesson cells retain readable pastel chips) */
+@media screen {
+  :root[data-theme="dark"] .timetable-screen:not(.capturing-png) {
+    --lesson-fill: 35% 22%;
+    --lesson-edge: 36% 42%;
+    --lesson-ink: 42% 91%;
+    --paper-bg: #192020;
+    --paper-heading: #262d2d;
+    --paper-text: #edf1f0;
+    --paper-line: #505b59;
+  }
+}
+
+/* Interactive timetable surfaces */
 :root[data-theme="dark"] .timetable-grid:not(.timetable-formal) {
   background: #13201d;
   color: #e2e8f0;
@@ -311,21 +323,21 @@ h1, h2, h3 { color: #064e3b; line-height: 1.35; }
 
 :root[data-theme="dark"] .timetable-formal,
 :root[data-theme="dark"] .capturing-png .timetable-grid {
-  background: #ffffff !important;
-  color: #111111 !important;
+  background: var(--paper-bg, #fff) !important;
+  color: var(--paper-text, #111) !important;
 }
 
 :root[data-theme="dark"] .timetable-formal th,
 :root[data-theme="dark"] .timetable-formal td {
-  border-color: #555555 !important;
-  color: #111111 !important;
+  border-color: var(--paper-line, #555) !important;
+  color: var(--paper-text, #111) !important;
 }
 
 :root[data-theme="dark"] .timetable-formal thead th,
 :root[data-theme="dark"] .timetable-formal tbody th,
 :root[data-theme="dark"] .timetable-formal .grid-break {
-  background: #ffffff !important;
-  color: #111111 !important;
+  background: var(--paper-heading, #fff) !important;
+  color: var(--paper-text, #111) !important;
 }
 
 :root[data-theme="dark"] .capturing-png .timetable-grid:not(.timetable-formal) th,
