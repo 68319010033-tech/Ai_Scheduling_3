@@ -317,7 +317,7 @@ onBeforeUnmount(() => {
             <span v-if="names[lesson.subject_id]" class="block">{{ names[lesson.subject_id] }}</span>
             <span v-if="mode !== 'group'" class="block">{{ lesson.group_id }}</span>
             <span class="block">{{ teachers[lesson.teacher_id] || '—' }}</span>
-            <span class="block">ห้อง {{ lesson.room_id || '—' }}</span>
+            <span class="block">{{ lesson.room_id || '—' }}</span>
           </div>
           <span v-if="isValidEmptyCell(block)" class="grid-slot-badge grid-slot-badge-ok" aria-hidden="true">ว่าง</span>
           <span v-else-if="blockedReasonFor(block)" class="grid-slot-badge grid-slot-badge-no" aria-hidden="true">×</span>
@@ -334,7 +334,7 @@ onBeforeUnmount(() => {
 .timetable-grid td { height: 5rem; vertical-align: middle; text-align: center; padding: 0; }
 .grid-time { display: block; font-size: .75rem; font-weight: normal; }
 .grid-break { text-align: center; }
-.grid-lesson { box-sizing: border-box; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: .25rem; border-radius: .35rem; line-height: 1.35; font-size: .75rem; transition: box-shadow .15s, opacity .15s; }
+.grid-lesson { box-sizing: border-box; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: .25rem; border-radius: 0; line-height: 1.35; font-size: .75rem; transition: box-shadow .15s, opacity .15s; }
 .timetable-grid td:has(.grid-lesson ~ .grid-lesson) .grid-lesson, .timetable-grid td:has(> .grid-time) .grid-lesson { height: auto; }
 .grid-lesson-muted { opacity: .48; }
 .grid-lesson-interactive { cursor: pointer; }
