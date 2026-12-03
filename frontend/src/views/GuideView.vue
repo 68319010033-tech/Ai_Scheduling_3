@@ -9,7 +9,7 @@ const steps = computed(() => [
   {
     path: '/upload',
     title: tr('นำเข้าไฟล์ CSV', 'Import CSV files'),
-    body: tr('เลือกไฟล์ทั้ง 7 รายการด้านล่างในหน้านำเข้าข้อมูล หากหัวคอลัมน์ไม่ตรง ให้ดาวน์โหลดแม่แบบของไฟล์นั้นมาเทียบ แล้วนำเข้าใหม่', 'Select the seven files listed below on the Upload page. If a column header is incorrect, compare it with the downloadable template and import the corrected file.'),
+    body: tr('เลือกไฟล์ทั้ง 7 รายการด้านล่างในหน้านำเข้าข้อมูล เมื่อนำเข้าแล้ว สามารถดาวน์โหลดข้อมูล CSV จากการ์ดของไฟล์นั้นได้', 'Select the seven files listed below on the Upload page. After importing a file, use its download button to save the current CSV data.'),
   },
   {
     path: '/validate',

@@ -31,8 +31,8 @@ async function handleFiles(fileList) {
           messages.value.push({
             ok: false,
             text: tr(
-              `${file.name}: หัวตาราง (${parsed.columns.join(', ') || 'ว่าง'}) ไม่ตรงกับไฟล์ใดในโจทย์ ตรวจหัวตารางหรือดาวน์โหลดแม่แบบเทียบ`,
-              `${file.name}: headers (${parsed.columns.join(', ') || 'empty'}) do not match any required table. Check headers or download a template.`
+              `${file.name}: หัวตาราง (${parsed.columns.join(', ') || 'ว่าง'}) ไม่ตรงกับไฟล์ใดในโจทย์ ตรวจชื่อคอลัมน์ในไฟล์ต้นทางแล้วนำเข้าใหม่`,
+              `${file.name}: headers (${parsed.columns.join(', ') || 'empty'}) do not match any required table. Check the column names in the source file and import it again.`
             ),
           })
           continue
@@ -50,7 +50,10 @@ async function handleFiles(fileList) {
 }
 function onDrop(e) { dragging.value = false; handleFiles([...e.dataTransfer.files]) }
 function onPick(e) { handleFiles([...e.target.files]); e.target.value = '' }
-const template = (k) => downloadCsv(TYPES[k].file, TYPES[k].columns, [])
+function downloadTable(key) {
+  const table = store.tables[key]
+  if (table) downloadCsv(TYPES[key].file, table.columns, table.rows)
+}
 async function windowConfirmClear() {
   if (await confirmation.value.ask(
     tr('ล้างไฟล์ข้อมูลและประวัติการแก้ไขทั้งหมดหรือไม่?', 'Clear all uploaded files and edit history?'),
@@ -98,7 +101,7 @@ async function windowConfirmClear() {
 
   <div class="mt-6 flex items-center justify-between gap-2">
     <h2 class="text-lg font-bold">{{ tr('รายการไฟล์ที่ต้องใช้', 'Required Input Files') }}</h2>
-    <span class="text-xs text-slate-500">{{ tr('ดาวน์โหลดแม่แบบได้ทุกประเภท', 'CSV templates available for every table') }}</span>
+    <span class="text-xs text-slate-500">{{ tr('ดาวน์โหลดได้เฉพาะไฟล์ที่นำเข้าแล้ว', 'Downloads are available for imported files') }}</span>
   </div>
   <div class="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
     <div v-for="k in TYPE_KEYS" :key="k" class="card !p-4">
@@ -108,7 +111,7 @@ async function windowConfirmClear() {
           <Circle v-else class="h-5 w-5 text-slate-300" />
           {{ typeLabel(k) }}
         </div>
-        <button class="rounded p-1 text-slate-500 hover:bg-slate-100" :aria-label="`${tr('ดาวน์โหลดแม่แบบ', 'Download template')} ${TYPES[k].file}`" :title="tr('ดาวน์โหลดแม่แบบ (หัวตารางเปล่า)', 'Download blank CSV template')" @click="template(k)"><Download class="h-4 w-4" /></button>
+        <button v-if="store.tables[k]" type="button" class="rounded p-1 text-slate-500 hover:bg-slate-100" :aria-label="`${tr('ดาวน์โหลด', 'Download')} ${TYPES[k].file}`" :title="tr('ดาวน์โหลดข้อมูล CSV', 'Download CSV data')" @click="downloadTable(k)"><Download class="h-4 w-4" /></button>
       </div>
       <p class="text-sm text-slate-500">{{ TYPES[k].file }}</p>
       <p v-if="store.tables[k]" class="mt-1 flex items-center justify-between text-sm">
