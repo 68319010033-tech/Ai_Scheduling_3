@@ -1,5 +1,6 @@
 import { readonly, shallowRef } from 'vue'
 import { COLS } from './checkSchedule'
+import { useAuth } from '../stores/auth'
 
 const STORAGE_KEY = 'ai60-schedule-v1'
 function restoreSchedule() {
@@ -15,9 +16,9 @@ const storageError = shallowRef(false)
 export const scheduleStorageError = readonly(storageError)
 
 export function saveScheduleResult(result) {
-  currentResult.value = result
+  currentResult.value = { ...result, ownerId: useAuth().user?.id }
   try {
-    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(result))
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(currentResult.value))
     storageError.value = false
   } catch {
     storageError.value = true
@@ -25,16 +26,18 @@ export function saveScheduleResult(result) {
   }
 }
 
+export function clearScheduleResult() {
+  currentResult.value = null
+  storageError.value = false
+  try { sessionStorage.removeItem(STORAGE_KEY) } catch { /* storage is unavailable */ }
+}
+
 export const inputTables = (store) =>
   Object.fromEntries(Object.entries(store.tables).map(([key, table]) => [key, table.rows]))
 
-export async function readJson(path, options) {
-  const response = await fetch(path, options)
-  const data = await response.json().catch(() => null)
-  if (!response.ok) throw new Error(data?.error?.message ?? `HTTP ${response.status}`)
-  if (!data) throw new Error('API ไม่ได้ส่งข้อมูล JSON')
-  return data
-}
+export const readJson = (path, options) => useAuth().request(path, options)
+
+const RULE_IDS = { A: 'room.type_match', B: 'teacher.leader_meeting', C: 'class.homeroom', D: 'time.activity_lock', E: 'block.consecutive_practice' }
 
 export async function fetchSchedule(id, options) {
   const data = await readJson(`/api/schedules/${encodeURIComponent(id)}`, options)
@@ -44,6 +47,14 @@ export async function fetchSchedule(id, options) {
   )) throw new Error('API ส่งผลตารางไม่ครบ 5 ฟิลด์ หรือไม่มีคาบเรียน')
   return {
     rows: rows.map((row) => Object.fromEntries(COLS.map((key) => [key, String(row[key]).trim()]))),
-    rules: data.rules,
+    name: data.name,
+    rules: Object.fromEntries(Object.entries(RULE_IDS).map(([code, ruleId]) => [
+      code, Array.isArray(data.enabledCodes) ? data.enabledCodes.includes(code) : Boolean(data.rules?.[ruleId] || data.rules?.[code]),
+    ])),
+    validation: data.validation,
+    displayTables: data.lookups && {
+      teacher: data.lookups.teachers, room: data.lookups.rooms, student_group: data.lookups.groups,
+      subject: data.lookups.subjects, timeslot: data.lookups.timeslots,
+    },
   }
 }

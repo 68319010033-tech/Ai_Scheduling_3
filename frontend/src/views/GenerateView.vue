@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { useDataset } from '../stores/dataset'
+import { TYPE_KEYS } from '../lib/schema'
 import { fetchSchedule, inputTables, readJson, saveScheduleResult } from '../lib/scheduleResult'
 
 const store = useDataset()
@@ -20,11 +21,12 @@ const scheduleId = ref('')
 const error = ref('')
 const elapsed = ref(0)
 const solver = ref(null)
+const importIssues = ref([])
 const submitted = ref([])
 const cancelling = ref(false)
 const seed = 1
-let poll, tick, controller, lastRequest
-const busy = computed(() => ['queued', 'running'].includes(status.value))
+let poll, tick, controller, lastRequest, importedDataset
+const busy = computed(() => ['importing', 'queued', 'running'].includes(status.value))
 const changedRules = computed(() => submitted.value.join() !== chosen.value.join())
 
 function stop() { clearTimeout(poll); clearInterval(tick) }
@@ -32,15 +34,36 @@ onBeforeUnmount(() => { stop(); controller?.abort() })
 
 async function start() {
   if (!store.ready || busy.value || chosen.value.length !== 2) return
-  error.value = ''; scheduleId.value = ''; status.value = 'queued'; elapsed.value = 0
+  error.value = ''; scheduleId.value = ''; status.value = 'importing'; elapsed.value = 0
   jobId.value = ''
   solver.value = null
+  importIssues.value = []
   submitted.value = [...chosen.value]
   const signal = (controller = new AbortController()).signal
-  const body = JSON.stringify({ rules: rules.value, seed, tables: inputTables(store) })
+  const tables = JSON.parse(JSON.stringify(inputTables(store)))
+  const files = TYPE_KEYS.map((type) => {
+    const { sourceName, columns } = store.tables[type]
+    return { type, sourceName, headers: columns, rows: tables[type] }
+  })
+  const importBody = JSON.stringify({ mode: 'commit', files })
   const t0 = Date.now()
   tick = setInterval(() => (elapsed.value = Math.floor((Date.now() - t0) / 1000)), 500)
   try {
+    if (importedDataset?.body !== importBody) {
+      const dataset = await readJson('/api/datasets/import', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: importBody, signal,
+      })
+      if (signal.aborted) return
+      if (dataset.valid === false || dataset.blockingCount > 0) {
+        importIssues.value = (dataset.issues ?? []).filter((issue) => issue.severity === 'error')
+        throw new Error('เซิร์ฟเวอร์พบข้อผิดพลาดในข้อมูล กรุณากลับไปตรวจสอบข้อมูล')
+      }
+      if (!dataset.datasetId || !Number.isInteger(dataset.version)) throw new Error('API ไม่ได้ส่งรหัสและเวอร์ชันชุดข้อมูล')
+      importedDataset = { body: importBody, datasetId: dataset.datasetId, datasetVersion: dataset.version }
+    }
+    const { datasetId, datasetVersion } = importedDataset
+    const body = JSON.stringify({ datasetId, datasetVersion, rules: submitted.value, seed })
+    status.value = 'queued'
     if (lastRequest?.body !== body) lastRequest = { body, key: crypto.randomUUID() }
     const data = await readJson('/api/solve-jobs', {
       method: 'POST',
@@ -53,6 +76,10 @@ async function start() {
     poll = setTimeout(() => check(signal), 1500)
   } catch (e) {
     if (signal.aborted) return
+    if (['DATASET_NOT_FOUND', 'VERSION_CONFLICT'].includes(e.code)) {
+      importedDataset = null
+      lastRequest = null
+    }
     stop(); status.value = 'failed'; error.value = `เริ่มจัดตารางไม่ได้ · ${e.message}`
   }
 }
@@ -72,14 +99,13 @@ async function check(signal) {
       if (!d.scheduleId) throw new Error('API ไม่ได้ส่งรหัสตาราง')
       const result = await fetchSchedule(d.scheduleId, { signal })
       if (signal.aborted) return
-      const request = JSON.parse(lastRequest.body)
-      saveScheduleResult({ ...result, id: d.scheduleId, rules: request.rules, tables: request.tables, name: `ตาราง ${d.scheduleId}` })
+      saveScheduleResult({ ...result, id: d.scheduleId, name: result.name || `ตาราง ${d.scheduleId}` })
       scheduleId.value = d.scheduleId
     }
     lastRequest = null
     stop()
     status.value = d.status
-    error.value = d.status === 'failed' ? d.reason ?? d.error?.message ?? 'จัดตารางไม่สำเร็จ ตรวจเงื่อนไขและลองใหม่' : ''
+    error.value = d.status === 'failed' ? d.error?.message ?? 'จัดตารางไม่สำเร็จ ตรวจเงื่อนไขและลองใหม่' : ''
   } catch (e) {
     if (signal.aborted) return
     stop(); status.value = 'failed'; error.value = `อ่านผลการจัดตารางไม่ได้ · ${e.message}`
@@ -88,15 +114,14 @@ async function check(signal) {
 async function cancel() {
   cancelling.value = true
   try {
-    const response = await fetch(`${jobPath()}/cancel`, { method: 'POST', signal: controller.signal })
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    await readJson(`${jobPath()}/cancel`, { method: 'POST', signal: controller.signal })
   } catch (e) {
     if (!controller.signal.aborted && busy.value) error.value = `ยกเลิกไม่ได้ · ${e.message}`
   } finally {
     cancelling.value = false
   }
 }
-const LABEL = { idle: 'ยังไม่เริ่ม', queued: 'รอคิว', running: 'กำลังคำนวณ', succeeded: 'สำเร็จ', failed: 'ล้มเหลว', cancelled: 'ยกเลิกแล้ว' }
+const LABEL = { idle: 'ยังไม่เริ่ม', importing: 'กำลังบันทึกชุดข้อมูล', queued: 'รอคิว', running: 'กำลังคำนวณ', succeeded: 'สำเร็จ', failed: 'ล้มเหลว', cancelled: 'ยกเลิกแล้ว' }
 </script>
 
 <template>
@@ -115,15 +140,19 @@ const LABEL = { idle: 'ยังไม่เริ่ม', queued: 'รอคิ
   <section class="card mt-4" aria-live="polite">
     <div class="flex flex-wrap items-center gap-3">
       <button class="btn" :disabled="!store.ready || busy || cancelling || chosen.length !== 2" @click="start">{{ status === 'failed' ? 'ลองใหม่' : 'เริ่มจัดตาราง' }}</button>
-      <button v-if="busy" class="btn-ghost" :disabled="!jobId || cancelling" @click="cancel">ยกเลิก</button>
+      <button v-if="jobId && busy" class="btn-ghost" :disabled="cancelling" @click="cancel">ยกเลิก</button>
       <span class="font-semibold">สถานะ: {{ LABEL[status] }}</span>
       <span v-if="status !== 'idle'" class="text-slate-500">{{ elapsed }} วินาที</span>
     </div>
     <p v-if="!store.ready" class="mt-2 text-sm text-amber-700">ต้องนำเข้าครบ 7 ไฟล์และไม่มีข้อผิดพลาดก่อน</p>
     <p v-if="error" class="mt-2 rounded-lg bg-red-50 px-3 py-2 text-red-700" role="alert">{{ error }}</p>
     <p v-if="solver?.solverStatus" class="mt-2">ผลจากตัวจัดตาราง <strong>{{ solver.solverStatus }}</strong></p>
-    <p v-if="Number.isFinite(solver?.solveMs)" class="mt-1 text-sm text-slate-600">เวลาคำนวณจากเซิร์ฟเวอร์ {{ (solver.solveMs / 1000).toFixed(2) }} วินาที</p>
-    <p v-if="submitted.length" class="mt-1 text-sm text-slate-600">เงื่อนไขที่ส่ง {{ submitted.join(', ') }} · Seed {{ solver?.seed ?? seed }}<span v-if="Number.isFinite(solver?.timeLimitSeconds)"> · จำกัดเวลา {{ solver.timeLimitSeconds }} วินาที</span></p>
+    <p v-if="Number.isFinite(solver?.elapsedMs)" class="mt-1 text-sm text-slate-600">เวลาคำนวณจากเซิร์ฟเวอร์ {{ (solver.elapsedMs / 1000).toFixed(2) }} วินาที</p>
+    <ul v-if="solver?.diagnosis?.length || importIssues.length" class="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">
+      <li v-for="(item, index) in [...importIssues, ...(solver?.diagnosis ?? [])]" :key="index">{{ item.message ?? item }}<span v-if="item.fix"> · {{ item.fix }}</span></li>
+    </ul>
+    <RouterLink v-if="importIssues.length" to="/validate" class="mt-2 inline-block text-primary-700 underline">กลับไปตรวจสอบข้อมูล</RouterLink>
+    <p v-if="submitted.length" class="mt-1 text-sm text-slate-600">เงื่อนไขที่ส่ง {{ submitted.join(', ') }} · Seed {{ solver?.seed ?? seed }}</p>
     <p v-if="scheduleId && changedRules" class="mt-2 text-sm text-amber-700">ตารางนี้ใช้เงื่อนไขชุดก่อนหน้า กดเริ่มจัดตารางเพื่อใช้ชุดที่เลือกใหม่</p>
     <RouterLink v-if="status === 'succeeded'" :to="{ path: '/timetable', query: { scheduleId } }" class="btn mt-3">ดูตารางเรียน</RouterLink>
   </section>
