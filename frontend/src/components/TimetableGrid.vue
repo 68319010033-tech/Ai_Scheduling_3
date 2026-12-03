@@ -316,6 +316,7 @@ onBeforeUnmount(() => {
             <span v-if="names[lesson.subject_id]" class="block">{{ names[lesson.subject_id] }}</span>
             <span v-if="mode !== 'group'" class="block">{{ lesson.group_id }}</span>
             <span class="block">{{ teachers[lesson.teacher_id] || '—' }}</span>
+            <span class="block">ห้อง {{ lesson.room_id || '—' }}</span>
           </div>
           <span v-if="isValidEmptyCell(block)" class="grid-slot-badge grid-slot-badge-ok" aria-hidden="true">ว่าง</span>
           <span v-else-if="blockedReasonFor(block)" class="grid-slot-badge grid-slot-badge-no" aria-hidden="true">×</span>

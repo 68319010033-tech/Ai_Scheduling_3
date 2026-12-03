@@ -56,9 +56,20 @@ function open() {
   }
 }
 
-function removeSelected() {
+const deleteDialog = ref(null)
+const deleteTarget = ref(null)
+
+function requestDelete() {
   const item = schedules.value.find((schedule) => schedule.id === selected.value)
-  if (!item || pending.value || !window.confirm(`ลบตาราง “${item.name}” ออกจากบัญชีอย่างถาวรหรือไม่`)) return
+  if (!item || pending.value) return
+  deleteTarget.value = item
+  deleteDialog.value.showModal()
+}
+
+function removeSelected() {
+  const item = deleteTarget.value
+  if (!item || pending.value) return
+  deleteDialog.value.close()
   return run('กำลังลบตาราง…', async () => {
     await readJson(`/api/schedules/${encodeURIComponent(item.id)}`, { ...options, method: 'DELETE' })
     schedules.value = schedules.value.filter((schedule) => schedule.id !== item.id)
@@ -92,11 +103,19 @@ function removeSelected() {
           <option v-for="item in schedules" :key="item.id" :value="item.id">{{ item.name }} · {{ item.totalPeriods }} คาบ</option>
         </select>
         <button type="button" class="btn-ghost" :disabled="!!pending || !selected" @click="open">เปิดตาราง</button>
-        <button type="button" class="btn-ghost text-red-700" :disabled="!!pending || !selected" @click="removeSelected">ลบตาราง</button>
+        <button type="button" class="btn-ghost text-red-700" :disabled="!!pending || !selected" @click="requestDelete">ลบตาราง</button>
       </div>
     </div>
     <p v-else-if="!pending && !error" class="mt-2 text-sm text-slate-600">ยังไม่มีตารางที่บันทึกไว้</p>
     <p v-if="pending || notice" role="status" class="mt-2 text-sm text-primary-900">{{ pending || notice }}</p>
     <p v-if="error" role="alert" class="mt-2 text-sm text-red-700">{{ error }} <button type="button" class="underline" :disabled="!!pending" @click="refresh">โหลดรายการใหม่</button></p>
+    <dialog ref="deleteDialog" aria-labelledby="delete-title" aria-describedby="delete-description" class="m-auto w-[min(26rem,calc(100%-2rem))] rounded-2xl border border-slate-200 bg-white p-6 shadow-xl backdrop:bg-slate-900/45" @close="deleteTarget = null">
+      <h2 id="delete-title" class="text-lg font-bold text-primary-900">ลบตารางเรียนนี้หรือไม่?</h2>
+      <p id="delete-description" class="mt-2 break-words text-slate-700">ตาราง “{{ deleteTarget?.name }}” จะถูกลบออกจากบัญชีอย่างถาวร</p>
+      <div class="mt-5 flex justify-end gap-2">
+        <button type="button" autofocus class="btn-ghost" @click="deleteDialog.close()">ยกเลิก</button>
+        <button type="button" class="rounded-lg bg-red-700 px-4 py-2 font-semibold text-white hover:bg-red-800" @click="removeSelected">ลบตาราง</button>
+      </div>
+    </dialog>
   </section>
 </template>
