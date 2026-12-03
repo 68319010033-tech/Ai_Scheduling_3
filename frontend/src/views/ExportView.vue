@@ -33,7 +33,7 @@ watch(scheduleResult, (result) => {
 }, { immediate: true })
 
 const headerOk = computed(() => header.value.length === COLS.length && COLS.every((c, i) => header.value[i] === c))
-const tables = computed(() => serverTables.value ?? snapshot.value ?? inputTables(store))
+const tables = computed(() => serverReport.value && serverTables.value ? serverTables.value : snapshot.value ?? inputTables(store))
 const ready = computed(() => lockedRules.value ? Boolean(serverReport.value) : Boolean(snapshot.value) || store.ready)
 const results = computed(() => {
   if (!rows.value.length || !ready.value || !headerOk.value) return []

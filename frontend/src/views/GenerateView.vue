@@ -3,10 +3,12 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { Cpu, CheckCircle2, Clock, ShieldCheck, AlertTriangle } from 'lucide-vue-next'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { useDataset } from '../stores/dataset'
-import { TYPE_KEYS } from '../lib/schema'
-import { fetchSchedule, inputTables, readJson, saveScheduleResult } from '../lib/scheduleResult'
+import { useAuth } from '../stores/auth'
+import { datasetPayload } from '../lib/savedWorkspace'
+import { fetchSchedule, readJson, saveScheduleResult } from '../lib/scheduleResult'
 
 const store = useDataset()
+const auth = useAuth()
 const RULES = [
   { id: 'A', title: 'ประเภทห้อง', desc: 'practice = 0 ใช้ห้อง Theory, practice > 0 ใช้ห้อง Lab (ยกเว้น HR01, ACT01)' },
   { id: 'B', title: 'ประชุมหัวหน้า', desc: 'ครู Leader ห้ามสอนวันอังคาร คาบ 8' },
@@ -23,6 +25,10 @@ const scheduleId = ref('')
 const error = ref('')
 const elapsed = ref(0)
 const solver = ref(null)
+const queuePosition = ref(null)
+const queuedAt = ref(null)
+const startedAt = ref(null)
+const clock = ref(Date.now())
 const importIssues = ref([])
 const submitted = ref([])
 const cancelling = ref(false)
@@ -30,6 +36,15 @@ const seed = 1
 let poll, tick, controller, lastRequest, importedDataset
 const busy = computed(() => ['importing', 'queued', 'running'].includes(status.value))
 const changedRules = computed(() => submitted.value.join() !== chosen.value.join())
+const queueSeconds = computed(() => queuedAt.value == null ? null : Math.max(0, Math.floor(((startedAt.value ?? clock.value) - queuedAt.value) / 1000)))
+const runningSeconds = computed(() => startedAt.value == null ? null : Math.max(0, Math.floor((clock.value - startedAt.value) / 1000)))
+
+function updateTiming(job) {
+  queuePosition.value = Number.isInteger(job.queuePosition) ? job.queuePosition : null
+  if (job.createdAt && Number.isFinite(Date.parse(job.createdAt))) queuedAt.value = Date.parse(job.createdAt)
+  if (job.startedAt && Number.isFinite(Date.parse(job.startedAt))) startedAt.value = Date.parse(job.startedAt)
+  else if (job.status === 'running') startedAt.value ??= Date.now()
+}
 
 function stop() { clearTimeout(poll); clearInterval(tick) }
 onBeforeUnmount(() => { stop(); controller?.abort() })
@@ -39,19 +54,23 @@ async function start() {
   error.value = ''; scheduleId.value = ''; status.value = 'importing'; elapsed.value = 0
   jobId.value = ''
   solver.value = null
+  queuePosition.value = null
+  queuedAt.value = null
+  startedAt.value = null
   importIssues.value = []
   submitted.value = [...chosen.value]
   const signal = (controller = new AbortController()).signal
-  const tables = JSON.parse(JSON.stringify(inputTables(store)))
-  const files = TYPE_KEYS.map((type) => {
-    const { sourceName, columns } = store.tables[type]
-    return { type, sourceName, headers: columns, rows: tables[type] }
-  })
-  const importBody = JSON.stringify({ mode: 'commit', files })
+  const importBody = JSON.stringify(datasetPayload(store.tables))
+  const source = store.serverSource
   const t0 = Date.now()
-  tick = setInterval(() => (elapsed.value = Math.floor((Date.now() - t0) / 1000)), 500)
+  clock.value = t0
+  tick = setInterval(() => {
+    clock.value = Date.now()
+    elapsed.value = Math.floor((clock.value - t0) / 1000)
+  }, 500)
   try {
-    if (importedDataset?.body !== importBody) {
+    const saved = source?.ownerId === auth.user?.id && Number.isInteger(source?.version)
+    if (!saved && importedDataset?.body !== importBody) {
       const dataset = await readJson('/api/datasets/import', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: importBody, signal,
       })
@@ -63,7 +82,7 @@ async function start() {
       if (!dataset.datasetId || !Number.isInteger(dataset.version)) throw new Error('API ไม่ได้ส่งรหัสและเวอร์ชันชุดข้อมูล')
       importedDataset = { body: importBody, datasetId: dataset.datasetId, datasetVersion: dataset.version }
     }
-    const { datasetId, datasetVersion } = importedDataset
+    const { datasetId, datasetVersion } = saved ? { datasetId: source.id, datasetVersion: source.version } : importedDataset
     const body = JSON.stringify({ datasetId, datasetVersion, rules: submitted.value, seed })
     status.value = 'queued'
     if (lastRequest?.body !== body) lastRequest = { body, key: crypto.randomUUID() }
@@ -75,12 +94,15 @@ async function start() {
     })
     if (typeof data.jobId !== 'string' || !data.jobId) throw new Error('API ไม่ได้ส่งรหัสงาน')
     jobId.value = data.jobId
+    queuedAt.value = Date.now()
+    updateTiming(data)
     poll = setTimeout(() => check(signal), 1500)
   } catch (e) {
     if (signal.aborted) return
     if (['DATASET_NOT_FOUND', 'VERSION_CONFLICT'].includes(e.code)) {
       importedDataset = null
       lastRequest = null
+      store.serverSource = null
     }
     stop(); status.value = 'failed'; error.value = `เริ่มจัดตารางไม่ได้ · ${e.message}`
   }
@@ -88,8 +110,9 @@ async function start() {
 const jobPath = () => `/api/solve-jobs/${encodeURIComponent(jobId.value)}`
 async function check(signal) {
   try {
-    const d = await readJson(jobPath(), { signal })
+    const d = await readJson(jobPath(), { signal, cache: 'no-store' })
     if (signal.aborted) return
+    updateTiming(d)
     if (['queued', 'running'].includes(d.status)) {
       status.value = d.status
       poll = setTimeout(() => check(signal), 1500)
@@ -146,13 +169,16 @@ const LABEL = { idle: 'ยังไม่เริ่ม', importing: 'กำล
     <div class="flex items-center gap-3"><span class="icon-tile"><Cpu class="size-6" /></span><div><h2 class="text-lg font-bold">การประมวลผล</h2><p class="text-sm text-slate-500">ติดตามสถานะจากตัวจัดตาราง</p></div></div>
     <div class="mt-4 flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
       <CheckCircle2 v-if="status === 'succeeded'" class="size-7 text-primary-700" /><AlertTriangle v-else-if="status === 'failed'" class="size-7 text-red-600" /><Clock v-else class="size-7 text-slate-500" :class="{ 'animate-pulse': busy }" />
-      <div><p class="font-bold">{{ LABEL[status] }}</p><p class="text-sm text-slate-500">{{ elapsed }} วินาที</p></div>
+      <div><p class="font-bold">{{ LABEL[status] }}</p><p v-if="status !== 'idle'" class="text-sm text-slate-500">เวลารวม {{ elapsed }} วินาที</p></div>
     </div>
     <div class="mt-4 flex flex-wrap items-center gap-3">
       <button class="btn" :disabled="!store.ready || busy || cancelling || chosen.length !== 2" @click="start">{{ status === 'failed' ? 'ลองใหม่' : 'เริ่มจัดตาราง' }}</button>
       <button v-if="jobId && busy" class="btn-ghost" :disabled="cancelling" @click="cancel">ยกเลิก</button>
     </div>
     <p v-if="!store.ready" class="mt-2 text-sm text-amber-700">ต้องนำเข้าครบ 7 ไฟล์และไม่มีข้อผิดพลาดก่อน <RouterLink to="/validate" class="underline">ตรวจสอบข้อมูล</RouterLink></p>
+    <p v-if="status === 'queued' && queuePosition > 0" class="mt-2 text-sm text-slate-700">ลำดับคิว {{ queuePosition }} · รอมา {{ queueSeconds }} วินาที</p>
+    <p v-else-if="status === 'queued' && queueSeconds != null" class="mt-2 text-sm text-slate-700">รอเริ่มคำนวณ {{ queueSeconds }} วินาที</p>
+    <p v-if="status === 'running' && runningSeconds != null" class="mt-2 text-sm text-slate-700">รอคิว {{ queueSeconds }} วินาที · กำลังคำนวณ {{ runningSeconds }} วินาที</p>
     <p v-if="error" class="mt-2 rounded-lg bg-red-50 px-3 py-2 text-red-700" role="alert">{{ error }}</p>
     <p v-if="solver?.solverStatus" class="mt-2">ผลจากตัวจัดตาราง <strong>{{ solver.solverStatus }}</strong></p>
     <p v-if="Number.isFinite(solver?.elapsedMs)" class="mt-1 text-sm text-slate-600">เวลาคำนวณจากเซิร์ฟเวอร์ {{ (solver.elapsedMs / 1000).toFixed(2) }} วินาที</p>
