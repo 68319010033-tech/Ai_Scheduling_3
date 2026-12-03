@@ -1,6 +1,7 @@
 import json
 import random
 import sys
+import threading
 import time
 from collections import defaultdict
 from ortools.sat.python import cp_model
@@ -24,6 +25,7 @@ class BoundedPolishCallback(cp_model.CpSolverSolutionCallback):
         super().__init__()
         self._polish_seconds = polish_seconds
         self._first_solution_time = None
+        self._timer = None
         self.solution_count = 0
 
     def on_solution_callback(self):
@@ -31,8 +33,17 @@ class BoundedPolishCallback(cp_model.CpSolverSolutionCallback):
         now = time.perf_counter()
         if self._first_solution_time is None:
             self._first_solution_time = now
+            if self._polish_seconds > 0:
+                self._timer = threading.Timer(self._polish_seconds, self.StopSearch)
+                self._timer.daemon = True
+                self._timer.start()
         elif (now - self._first_solution_time) >= self._polish_seconds:
             self.StopSearch()
+
+    def close(self):
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
 
 
 def parse_int(val, default=0):
@@ -105,6 +116,148 @@ def build_timeline(timeslot_rows):
         'pos_by_day_period': pos_by_day_period,
         'slot_meta': slot_meta,
     }
+
+
+def _compute_contiguous_segments(timeline, max_period_cap=None):
+    """Return lengths of contiguous non-lunch period runs per day (e.g. [4, 7, 4, 7, ...])."""
+    slot_by_pos = timeline['slot_by_pos']
+    segments = []
+    for day in timeline['days']:
+        periods = sorted(
+            m['period']
+            for m in slot_by_pos.values()
+            if m['day'] == day
+            and m['period'] != 5
+            and (max_period_cap is None or m['period'] <= max_period_cap)
+        )
+        run = 0
+        prev = None
+        for p in periods:
+            if prev is not None and p == prev + 1:
+                run += 1
+            else:
+                if run > 0:
+                    segments.append(run)
+                run = 1
+            prev = p
+        if run > 0:
+            segments.append(run)
+    return segments
+
+
+def _split_non_mandatory_lengths(subj, max_chunk=4):
+    """Split long (>4) non-mandatory subjects into compact sub-blocks that fit both morning and afternoon."""
+    total = subj['total']
+    if total <= max_chunk:
+        return [total]
+    th = subj['theory']
+    pr = subj['practice']
+    if th > 0 and pr > 0 and th <= max_chunk and pr <= max_chunk:
+        return [th, pr]
+    chunks = []
+    rem = total
+    while rem > max_chunk:
+        take = (rem + 1) // 2 if rem <= max_chunk * 2 else max_chunk
+        chunks.append(take)
+        rem -= take
+    if rem > 0:
+        chunks.append(rem)
+    return chunks
+
+
+def _check_pigeonhole_capacities(*, events, timeline, teachers, rules_enabled, max_period_cap=None):
+    """Fast mathematical capacity pre-checks (weekly workload + mandatory long-block pigeonhole)."""
+    findings = []
+    slot_by_pos = timeline['slot_by_pos']
+    teaching_slots = [
+        m
+        for m in slot_by_pos.values()
+        if m['period'] != 5 and (max_period_cap is None or m['period'] <= max_period_cap)
+    ]
+    max_group_weekly_cap = sum(
+        min(10, sum(1 for m in teaching_slots if m['day'] == d)) for d in timeline['days']
+    )
+
+    # 1. Group total weekly workload vs H2+H3 cap
+    group_demand = defaultdict(int)
+    for ev in events:
+        group_demand[ev['group_id']] += ev['length']
+    for gid, demand in sorted(group_demand.items()):
+        if demand > max_group_weekly_cap:
+            findings.append(
+                make_diag(
+                    'GROUP_WORKLOAD_OVERFLOW',
+                    f'กลุ่ม {gid} มีภาระเรียนรวม {demand} คาบ/สัปดาห์ ซึ่งเกินจำนวนคาบสูงสุดที่จัดได้ ({max_group_weekly_cap} คาบ/สัปดาห์ ตาม H2+H3)',
+                    {
+                        'table': 'register.csv / timeslot.csv',
+                        'groupId': gid,
+                        'requiredPeriods': demand,
+                        'availableSlots': max_group_weekly_cap,
+                        'rule': 'H1 + H2 + H3',
+                    },
+                    f'ลดจำนวนวิชาหรือคาบเรียนของกลุ่ม {gid} ให้ไม่เกิน {max_group_weekly_cap} คาบ หรือใช้ timeslot.csv ที่มีคาบเรียนมากขึ้น (เช่น 12 คาบ/วัน)',
+                )
+            )
+
+    # 2. Mandatory long-block pigeonhole check (e.g. Rule E blocks of length >= 5 vs only 5 afternoons/week)
+    segments = _compute_contiguous_segments(timeline, max_period_cap=max_period_cap)
+    mandatory_by_group = defaultdict(list)
+    mandatory_by_teacher = defaultdict(list)
+    for ev in events:
+        if ev['kind'] in ('practice_block', 'activity_block'):
+            mandatory_by_group[ev['group_id']].append(ev)
+            if len(ev['teachers']) == 1:
+                mandatory_by_teacher[ev['teachers'][0]].append(ev)
+
+    for gid, m_events in sorted(mandatory_by_group.items()):
+        for min_len in sorted({ev['length'] for ev in m_events}, reverse=True):
+            ge_events = [ev for ev in m_events if ev['length'] >= min_len]
+            max_fit = sum(seg // min_len for seg in segments)
+            if len(ge_events) > max_fit:
+                subjs = sorted({ev['subject_id'] for ev in ge_events})
+                findings.append(
+                    make_diag(
+                        'CONSECUTIVE_BLOCK_SLOT_OVERFLOW',
+                        f'กลุ่ม {gid} มีวิชาที่ต้องจัดบล็อกต่อเนื่องยาว >= {min_len} คาบ จำนวน {len(ge_events)} วิชา ({", ".join(subjs)}) แต่ทั้งสัปดาห์มีช่วงเวลาต่อเนื่องที่ไม่ข้ามพักเที่ยง (คาบ 5) รองรับบล็อกยาว >= {min_len} คาบได้สูงสุดเพียง {max_fit} ช่วง',
+                        {
+                            'table': 'register.csv / subject.csv / timeslot.csv',
+                            'groupId': gid,
+                            'minBlockLength': min_len,
+                            'requiredBlocks': len(ge_events),
+                            'availableBlockSlots': max_fit,
+                            'subjects': subjs,
+                            'rule': 'E + H2',
+                        },
+                        f'ปิดเงื่อนไข E เพื่อให้ระบบแยกคาบทฤษฎี/ปฏิบัติออกเป็น 2 ช่วง (เช่น 1+4 หรือ 3+3), หรือลดจำนวนวิชาที่มีคาบต่อเนื่อง >= {min_len} คาบของกลุ่ม {gid} ให้ไม่เกิน {max_fit} วิชา',
+                    )
+                )
+                break
+
+    for tid, m_events in sorted(mandatory_by_teacher.items()):
+        for min_len in sorted({ev['length'] for ev in m_events}, reverse=True):
+            ge_events = [ev for ev in m_events if ev['length'] >= min_len]
+            max_fit = sum(seg // min_len for seg in segments)
+            if len(ge_events) > max_fit:
+                subjs = sorted({ev['subject_id'] for ev in ge_events})
+                findings.append(
+                    make_diag(
+                        'TEACHER_CONSECUTIVE_BLOCK_OVERFLOW',
+                        f'ครู {tid} ต้องสอนบังคับแบบบล็อกต่อเนื่องยาว >= {min_len} คาบ จำนวน {len(ge_events)} บล็อก ({", ".join(subjs)}) ซึ่งเกินช่วงเวลาต่อเนื่องสูงสุดต่อสัปดาห์ ({max_fit} ช่วง)',
+                        {
+                            'table': 'teach.csv / subject.csv / timeslot.csv',
+                            'teacherId': tid,
+                            'minBlockLength': min_len,
+                            'requiredBlocks': len(ge_events),
+                            'availableBlockSlots': max_fit,
+                            'subjects': subjs,
+                            'rule': 'E + H4 + H6',
+                        },
+                        f'เพิ่มครูผู้มีสิทธิ์สอนใน teach.csv เพื่อช่วยแบ่งวิชาจากครู {tid} หรือปิดเงื่อนไข E',
+                    )
+                )
+                break
+
+    return findings
 
 
 def _build_events(
@@ -286,18 +439,37 @@ def _build_events(
                 'kind': 'practice_block',
                 'reg_key': (gid, sid),
             })
-        elif pack_non_mandatory_blocks and total > 1 and len(get_valid_starts(total, max_period_cap)) > 0:
-            events.append({
-                'event_id': f'ev_{gid}_{sid}_pack',
-                'group_id': gid,
-                'subject_id': sid,
-                'length': total,
-                'valid_starts': get_valid_starts(total, max_period_cap),
-                'teachers': cand_teachers,
-                'rooms': cand_rooms,
-                'kind': 'packed_block',
-                'reg_key': (gid, sid),
-            })
+        elif pack_non_mandatory_blocks and total > 1:
+            chunk_lens = _split_non_mandatory_lengths(subj, max_chunk=4)
+            if all(len(get_valid_starts(cl, max_period_cap)) > 0 for cl in chunk_lens):
+                for c_idx, cl in enumerate(chunk_lens):
+                    suffix = f'_pack{c_idx + 1}' if len(chunk_lens) > 1 else '_pack'
+                    events.append({
+                        'event_id': f'ev_{gid}_{sid}{suffix}',
+                        'group_id': gid,
+                        'subject_id': sid,
+                        'length': cl,
+                        'valid_starts': get_valid_starts(cl, max_period_cap),
+                        'teachers': cand_teachers,
+                        'rooms': cand_rooms,
+                        'kind': 'packed_block',
+                        'reg_key': (gid, sid),
+                    })
+            else:
+                starts = get_valid_starts(1, max_period_cap)
+                for unit_idx in range(total):
+                    events.append({
+                        'event_id': f'ev_{gid}_{sid}_u{unit_idx + 1}',
+                        'group_id': gid,
+                        'subject_id': sid,
+                        'length': 1,
+                        'valid_starts': starts,
+                        'teachers': cand_teachers,
+                        'rooms': cand_rooms,
+                        'kind': 'unit',
+                        'reg_key': (gid, sid),
+                        'unit_index': unit_idx,
+                    })
         else:
             starts = get_valid_starts(1, max_period_cap)
             for unit_idx in range(total):
@@ -752,10 +924,10 @@ def _build_explainable_notices(
 
 def _build_warm_start_hints(*, events, teachers, rooms, timeline, rule_b, seed):
     """Fast O(E) load-balanced constructive hint for CP-SAT warm-start (massive speedup on 0.1 vCPU cloud hosts)."""
-    rng = random.Random(seed)
     slot_by_pos = timeline['slot_by_pos']
     pos_by_day_period = timeline['pos_by_day_period']
     tue_p8 = pos_by_day_period.get(('Tue', 8))
+    prefer_p10 = timeline['max_period'] > 10
 
     non_lunch_per_day = defaultdict(int)
     for meta in slot_by_pos.values():
@@ -763,59 +935,103 @@ def _build_warm_start_hints(*, events, teachers, rooms, timeline, rule_b, seed):
             non_lunch_per_day[meta['day']] += 1
     need_daily_cap = any(cnt > 10 for cnt in non_lunch_per_day.values())
 
+    group_total = defaultdict(int)
+    for ev in events:
+        group_total[ev['group_id']] += ev['length']
+
     ordered = sorted(
         events,
-        key=lambda e: (len(e['valid_starts']), -e['length'], len(e['teachers']), len(e['rooms'])),
+        key=lambda e: (
+            -group_total[e['group_id']],
+            len(e['valid_starts']),
+            -e['length'],
+            len(e['teachers']),
+            len(e['rooms']),
+        ),
     )
-    g_busy = set()
-    t_busy = set()
-    r_busy = set()
-    t_load = defaultdict(int)
-    g_day_load = defaultdict(int)
-    hints = {}
 
-    for ev in ordered:
-        starts = list(ev['valid_starts'])
-        rng.shuffle(starts)
-        c_teachers = sorted(ev['teachers'], key=lambda t: (t_load[t], t))
-        c_rooms = sorted(ev['rooms'], key=lambda r: (rooms[r]['capacity'], r))
+    best_hints = {}
+    best_score = (-1, -10**9, -10**9)
 
-        for pos in starts:
-            day = slot_by_pos[pos]['day']
-            if need_daily_cap and g_day_load[(ev['group_id'], day)] + ev['length'] > 10:
-                continue
-            span = [pos + k for k in range(ev['length'])]
-            if any((ev['group_id'], p) in g_busy for p in span):
-                continue
+    for attempt in range(8):
+        rng = random.Random(seed + attempt * 17)
+        g_busy = set()
+        t_busy = set()
+        r_busy = set()
+        t_load = defaultdict(int)
+        g_day_load = defaultdict(int)
+        hints = {}
+        after_10_total = 0
 
-            chosen_t = None
-            for tid in c_teachers:
-                if rule_b and teachers[tid]['role'] == 'Leader' and tue_p8 in span:
+        for ev in ordered:
+            starts = list(ev['valid_starts'])
+            rng.shuffle(starts)
+            if prefer_p10:
+                starts.sort(
+                    key=lambda pos: sum(
+                        1 for k in range(ev['length']) if slot_by_pos[pos + k]['period'] > 10
+                    )
+                )
+            c_teachers = sorted(ev['teachers'], key=lambda t: (t_load[t], t))
+            c_rooms = sorted(ev['rooms'], key=lambda r: (rooms[r]['capacity'], r))
+
+            for pos in starts:
+                day = slot_by_pos[pos]['day']
+                if need_daily_cap and g_day_load[(ev['group_id'], day)] + ev['length'] > 10:
                     continue
-                if not any((tid, p) in t_busy for p in span):
-                    chosen_t = tid
-                    break
-            if not chosen_t:
-                continue
+                span = [pos + k for k in range(ev['length'])]
+                if any((ev['group_id'], p) in g_busy for p in span):
+                    continue
 
-            chosen_r = None
-            for rid in c_rooms:
-                if not any((rid, p) in r_busy for p in span):
-                    chosen_r = rid
-                    break
-            if not chosen_r:
-                continue
+                chosen_t = None
+                for tid in c_teachers:
+                    if rule_b and teachers[tid]['role'] == 'Leader' and tue_p8 in span:
+                        continue
+                    if not any((tid, p) in t_busy for p in span):
+                        chosen_t = tid
+                        break
+                if not chosen_t:
+                    continue
 
-            for p in span:
-                g_busy.add((ev['group_id'], p))
-                t_busy.add((chosen_t, p))
-                r_busy.add((chosen_r, p))
-            t_load[chosen_t] += ev['length']
-            g_day_load[(ev['group_id'], day)] += ev['length']
-            hints[ev['event_id']] = (pos, chosen_t, chosen_r)
+                chosen_r = None
+                for rid in c_rooms:
+                    if not any((rid, p) in r_busy for p in span):
+                        chosen_r = rid
+                        break
+                if not chosen_r:
+                    continue
+
+                for p in span:
+                    g_busy.add((ev['group_id'], p))
+                    t_busy.add((chosen_t, p))
+                    r_busy.add((chosen_r, p))
+                    if slot_by_pos[p]['period'] > 10:
+                        after_10_total += 1
+                t_load[chosen_t] += ev['length']
+                g_day_load[(ev['group_id'], day)] += ev['length']
+                hints[ev['event_id']] = (pos, chosen_t, chosen_r)
+                break
+
+        max_t = max(t_load.values(), default=0)
+        score = (len(hints), -after_10_total, -max_t)
+        if score > best_score:
+            best_score = score
+            best_hints = hints
+        if len(hints) == len(events) and (not prefer_p10 or after_10_total == 0):
             break
 
-    return hints
+    # Canonicalize equal-length sibling hints so start[i] < start[i+1] symmetry-breaking is satisfied
+    by_reg_len = defaultdict(list)
+    for ev in events:
+        if ev['event_id'] in best_hints:
+            by_reg_len[(ev['reg_key'], ev['length'])].append(ev['event_id'])
+    for eids in by_reg_len.values():
+        if len(eids) > 1:
+            sorted_vals = sorted((best_hints[eid] for eid in eids), key=lambda v: v[0])
+            for eid, val in zip(eids, sorted_vals):
+                best_hints[eid] = val
+
+    return best_hints
 
 
 def _solve_cp_model(
@@ -887,27 +1103,30 @@ def _solve_cp_model(
         g_iv = model.NewFixedSizeIntervalVar(s_var, L, f'g_iv_{eid}')
         group_intervals[gid].append(g_iv)
 
-        if need_daily_cap:
+        if need_daily_cap or penalize_after_10:
             ev_day_bools = []
+            hint_day_idx = slot_by_pos[hint[0]]['day_idx'] if hint else None
+            p10 = None
+            if penalize_after_10 and max_dataset_period > 10:
+                p10 = model.NewIntVar(0, max_dataset_period - 10, f'p10_{eid}')
+                if hint:
+                    h_d_lo = hint_day_idx * timeline['stride']
+                    h_end = (hint[0] - h_d_lo) + L
+                    model.AddHint(p10, max(0, h_end - 10))
+                soft_terms.append(p10 * 100)
             for d_idx, day_name in enumerate(timeline['days']):
                 d_lo = d_idx * timeline['stride']
                 d_hi = d_lo + max_dataset_period - 1
                 in_day = model.NewBoolVar(f'inday_{eid}_{day_name}')
                 model.AddLinearConstraint(s_var, d_lo, d_hi).OnlyEnforceIf(in_day)
+                if p10 is not None:
+                    model.Add(p10 >= s_var - d_lo + L - 10).OnlyEnforceIf(in_day)
+                if hint_day_idx is not None:
+                    model.AddHint(in_day, 1 if d_idx == hint_day_idx else 0)
                 ev_day_bools.append(in_day)
-                day_load_terms[(gid, day_name)].append((in_day, L))
+                if need_daily_cap:
+                    day_load_terms[(gid, day_name)].append((in_day, L))
             model.AddExactlyOne(ev_day_bools)
-
-        if penalize_after_10:
-            pen_map = {
-                pos: sum(1 for k in range(L) if slot_by_pos[pos + k]['period'] > 10)
-                for pos in ev['valid_starts']
-            }
-            vals = sorted(set(pen_map.values()))
-            if len(vals) > 1:
-                p10 = model.NewIntVarFromDomain(cp_model.Domain.FromValues(vals), f'p10_{eid}')
-                model.AddAllowedAssignments([s_var, p10], [(pos, v) for pos, v in pen_map.items()])
-                soft_terms.append(p10 * 100)
 
         t_vars = []
         for tid in ev['teachers']:
@@ -959,12 +1178,22 @@ def _solve_cp_model(
         max_teacher_load = model.NewIntVar(0, max_t_cap, 'soft_max_teacher_load')
         for terms in teacher_load_terms.values():
             model.Add(sum(var * weight for var, weight in terms) <= max_teacher_load)
+        if complete_hint:
+            hint_t_load = defaultdict(int)
+            for ev in events:
+                hint_t_load[hints[ev['event_id']][1]] += ev['length']
+            model.AddHint(max_teacher_load, max(hint_t_load.values(), default=0))
         soft_terms.append(max_teacher_load)
 
     for ev_list in reg_events.values():
         if len(ev_list) > 1:
-            for i in range(len(ev_list) - 1):
-                model.Add(start_vars[ev_list[i]['event_id']] < start_vars[ev_list[i + 1]['event_id']])
+            by_len = defaultdict(list)
+            for ev in ev_list:
+                by_len[ev['length']].append(ev)
+            for same_len_evs in by_len.values():
+                if len(same_len_evs) > 1:
+                    for i in range(len(same_len_evs) - 1):
+                        model.Add(start_vars[same_len_evs[i]['event_id']] < start_vars[same_len_evs[i + 1]['event_id']])
 
     if soft_terms:
         model.Minimize(sum(soft_terms))
@@ -979,7 +1208,10 @@ def _solve_cp_model(
 
     if soft_terms and polish_sec > 0:
         cb = BoundedPolishCallback(polish_seconds=polish_sec)
-        status_code = solver.Solve(model, cb)
+        try:
+            status_code = solver.Solve(model, cb)
+        finally:
+            cb.close()
     else:
         status_code = solver.Solve(model)
 
@@ -1165,6 +1397,17 @@ def solve_schedule(payload):
         max_period_cap=None,
     )
 
+    if not diagnostics:
+        diagnostics.extend(
+            _check_pigeonhole_capacities(
+                events=events_full,
+                timeline=timeline,
+                teachers=teachers,
+                rules_enabled=rules_enabled,
+                max_period_cap=None,
+            )
+        )
+
     if diagnostics:
         elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
         return {
@@ -1203,6 +1446,16 @@ def solve_schedule(payload):
             max_period_cap=10,
         )
         if not diag_p10:
+            p10_cap_issues = _check_pigeonhole_capacities(
+                events=events_p10,
+                timeline=timeline,
+                teachers=teachers,
+                rules_enabled=rules_enabled,
+                max_period_cap=10,
+            )
+        else:
+            p10_cap_issues = diag_p10
+        if not p10_cap_issues:
             status_name, out_events, out_rows = _solve_cp_model(
                 events=events_p10,
                 teachers=teachers,
