@@ -99,7 +99,7 @@ const timetable = computed(() => {
 function cellStyle(id) {
   if (props.formal) return undefined
   const hue = props.colors[id]
-  return { background: `hsl(${hue} 76% 90%)`, border: `2px solid hsl(${hue} 52% 64%)`, color: `hsl(${hue} 55% 20%)` }
+  return { background: `hsl(${hue} var(--lesson-fill, 76% 90%))`, border: `2px solid hsl(${hue} var(--lesson-edge, 52% 64%))`, color: `hsl(${hue} var(--lesson-ink, 55% 20%))` }
 }
 
 const showMarkers = computed(() => Boolean(props.editable && props.activeBlockId && !props.loadingDestinations))
