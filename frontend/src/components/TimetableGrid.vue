@@ -123,6 +123,15 @@ function blockedReasonFor(block) {
   return props.blockedReasons[cellKey(block.day, block.period)] || ''
 }
 
+function conflictLabel(reason) {
+  if (/^H4 /.test(reason)) return tr('ครูติดสอน', 'Teacher busy')
+  if (/^H2 /.test(reason)) return tr('ชนพักกลางวัน', 'Lunch break')
+  if (/^(ห้อง |Room )/.test(reason)) return tr('ห้องที่เลือกไม่ว่าง', 'Selected room busy')
+  const separator = reason.indexOf(':')
+  if (separator < 0) return tr('ติดเงื่อนไขตาราง', 'Timetable constraint')
+  return reason.slice(0, separator).replace(/^H[0-9]+(?:\/H[0-9]+)? /, '')
+}
+
 function cellClasses(block) {
   const valid = isValidEmptyCell(block)
   const hovered = isHoverTargetCell(block)
@@ -336,7 +345,10 @@ onBeforeUnmount(() => {
             <span class="block">{{ lesson.room_id || '—' }}</span>
           </div>
           <span v-if="isValidEmptyCell(block)" class="grid-slot-badge grid-slot-badge-ok" aria-hidden="true">{{ tr('ว่าง', 'Free') }}</span>
-          <span v-else-if="blockedReasonFor(block)" class="grid-slot-badge grid-slot-badge-no" aria-hidden="true">×</span>
+          <button v-else-if="blockedReasonFor(block)" type="button" class="grid-slot-badge grid-slot-badge-no"
+            :aria-label="blockedReasonFor(block)" @click.stop="onEmptyCellClick(block)">
+            {{ conflictLabel(blockedReasonFor(block)) }}
+          </button>
         </td>
       </tr>
     </tbody>
