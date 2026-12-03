@@ -6,6 +6,7 @@ import UploadView from '../views/UploadView.vue'
 import ValidateView from '../views/ValidateView.vue'
 import GenerateView from '../views/GenerateView.vue'
 import TimetableView from '../views/TimetableView.vue'
+import GuideView from '../views/GuideView.vue'
 import ExportView from '../views/ExportView.vue'
 
 const RELOAD_KEY = 'ai60-chunk-reload'
@@ -36,6 +37,7 @@ const router = createRouter({
     { path: '/generate', component: GenerateView },
     { path: '/timetable', component: TimetableView },
     { path: '/export', component: ExportView },
+    { path: '/guide', component: GuideView },
     { path: '/library', redirect: '/validate' },
   ],
 })
