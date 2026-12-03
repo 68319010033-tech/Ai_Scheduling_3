@@ -712,15 +712,6 @@ onBeforeUnmount(() => destinationsController?.abort())
         <option v-for="o in options" :key="o" :value="o">{{ o }} · {{ nameOf[mode][o] ?? '' }}</option>
       </select>
     </div>
-    <fieldset v-if="enabledRules.length" class="mt-4">
-      <legend class="text-sm font-semibold">เน้นคาบตามเงื่อนไขที่ใช้จัดตาราง</legend>
-      <div class="mt-2 flex flex-wrap gap-2">
-        <label v-for="[code, title] in enabledRules" :key="code" class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm" :class="filters.includes(code) ? 'border-primary-700 bg-primary-50' : 'border-slate-300'">
-          <input v-model="filters" type="checkbox" :value="code" class="accent-emerald-700" />{{ code }} · {{ title }}
-        </label>
-      </div>
-      <p v-if="filters.length" role="status" class="mt-2 text-sm">คาบที่เกี่ยวข้อง {{ matchingPeriods }} จาก {{ selectedRows.length }} คาบในมุมมองนี้</p>
-    </fieldset>
     <div class="mt-3 flex flex-wrap items-center gap-2">
       <template v-if="slots.length">
         <button
@@ -754,6 +745,18 @@ onBeforeUnmount(() => destinationsController?.abort())
         </button>
         <button class="btn-ghost" :disabled="savingImage || !selected" @click="saveImage">{{ savingImage ? 'กำลังสร้างรูป…' : 'ดาวน์โหลด PNG' }}</button>
       </template>
+    </div>
+
+    <div v-if="enabledRules.length" class="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
+      <fieldset class="min-w-0">
+        <legend class="text-sm font-semibold text-emerald-950">เน้นคาบตามเงื่อนไขที่ใช้จัดตาราง</legend>
+        <div class="mt-2 flex flex-wrap gap-2">
+          <label v-for="[code, title] in enabledRules" :key="code" class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm" :class="filters.includes(code) ? 'border-emerald-700 bg-emerald-100' : 'border-emerald-200 bg-white'">
+            <input v-model="filters" type="checkbox" :value="code" class="accent-emerald-700" />{{ code }} · {{ title }}
+          </label>
+        </div>
+        <p v-if="filters.length" role="status" class="mt-2 text-sm">คาบที่เกี่ยวข้อง {{ matchingPeriods }} จาก {{ selectedRows.length }} คาบในมุมมองนี้</p>
+      </fieldset>
     </div>
 
     <div v-if="canEdit && editMode && !activeBlock" class="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-primary-900" role="status">
