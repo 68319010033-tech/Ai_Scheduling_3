@@ -51,7 +51,7 @@ const results = computed(() => {
   }))
 })
 const failed = computed(() => results.value.filter((r) => r.state === 'fail'))
-const canDownload = computed(() => results.value.length > 0 && !failed.value.length && choiceCount.value === 2 && serverReport.value?.valid !== false)
+const canDownload = computed(() => results.value.length > 0 && !failed.value.length && serverReport.value?.valid !== false)
 const canExportExcel = computed(() => canDownload.value && ['timeslot', 'subject', 'student_group'].every((key) => tables.value[key]?.length))
 
 const pdfNames = computed(() => timetableNames(tables.value))
@@ -94,7 +94,10 @@ async function exportExcel() {
   />
 
   <section v-if="results.length" class="card mt-4" aria-live="polite">
-    <p v-if="choiceCount !== 2" class="text-amber-700">{{ tr('กลับไปหน้าจัดตารางและเลือกเงื่อนไข 2 ข้อก่อนส่งออก', 'Generate a timetable with two selected conditions before exporting.') }}</p>
+    <p v-if="choiceCount !== 2" class="mb-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-800" role="status">
+      <AlertTriangle class="mt-0.5 size-4 shrink-0" />
+      <span>{{ tr(`คำเตือน: ตารางนี้ใช้เงื่อนไขพิเศษ ${choiceCount} ข้อ (โจทย์แข่งกำหนดจับสลาก 2 ข้อ — แต่ยังสามารถส่งออกไฟล์ได้ตามปกติ)`, `Warning: This timetable uses ${choiceCount} special condition(s) (the competition draw uses 2 — exporting is still enabled).`) }}</span>
+    </p>
     <div class="flex flex-wrap items-center justify-between gap-2">
       <h2 class="text-lg font-bold">{{ tr('ผลการตรวจ', 'Validation Report') }}</h2>
       <span class="status-chip" :class="canDownload ? 'bg-emerald-50 text-primary-700' : 'bg-amber-50 text-amber-800'">{{ canDownload ? tr('พร้อมส่งออก', 'Ready to Export') : tr('ยังไม่พร้อมส่งออก', 'Not Ready') }}</span>

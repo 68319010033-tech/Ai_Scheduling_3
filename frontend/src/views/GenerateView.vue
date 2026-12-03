@@ -48,7 +48,7 @@ function stop() { clearTimeout(poll); clearInterval(tick) }
 onBeforeUnmount(() => { stop(); controller?.abort() })
 
 async function start() {
-  if (!store.ready || busy.value || chosen.value.length !== 2) return
+  if (!store.ready || busy.value) return
   error.value = ''; scheduleId.value = ''; status.value = 'importing'; elapsed.value = 0
   jobId.value = ''
   solver.value = null
@@ -158,10 +158,15 @@ const activity = computed(() => ({
   importing: tr('กำลังส่งข้อมูลจากไฟล์ CSV ทั้ง 7 ไฟล์ให้เซิร์ฟเวอร์ตรวจสอบ', 'Uploading all 7 CSV files to the server for verification'),
   submitting: tr('กำลังส่งชุดข้อมูลและเงื่อนไขที่เลือกเพื่อสร้างงานจัดตาราง', 'Submitting dataset and selected rules to create a solve job'),
   queued: tr('เซิร์ฟเวอร์รับงานแล้ว กำลังรอให้ตัวจัดตารางเริ่มคำนวณ', 'Job queued on server. Waiting for the solver to start'),
-  running: tr(
-    `กำลังหาคาบ ครู และห้องให้แต่ละวิชาที่ลงทะเบียน ตามสิทธิ์การสอนและเงื่อนไข ${submitted.value.join(', ')}`,
-    `Assigning timeslots, teachers, and rooms under mandatory rules and conditions ${submitted.value.join(', ')}`
-  ),
+  running: submitted.value.length
+    ? tr(
+        `กำลังหาคาบ ครู และห้องให้แต่ละวิชาที่ลงทะเบียน ตามสิทธิ์การสอนและเงื่อนไข ${submitted.value.join(', ')}`,
+        `Assigning timeslots, teachers, and rooms under mandatory rules and conditions ${submitted.value.join(', ')}`
+      )
+    : tr(
+        'กำลังหาคาบ ครู และห้องให้แต่ละวิชาที่ลงทะเบียน ตามข้อบังคับพื้นฐาน H1–H8',
+        'Assigning timeslots, teachers, and rooms under mandatory rules H1–H8'
+      ),
   loadingResult: tr('คำนวณเสร็จแล้ว กำลังโหลดตารางเรียนจากเซิร์ฟเวอร์', 'Solved! Loading timetable from server'),
   succeeded: tr('ตารางเรียนพร้อมเปิดดูแล้ว', 'Timetable is ready to view'),
 })[status.value])
@@ -183,22 +188,29 @@ const statusLabel = computed(() => ({
   <div class="workspace">
   <WorkflowHeader
     :title="tr('จัดตารางอัตโนมัติ', 'Generate Timetable')"
-    :description="tr('กำหนดเงื่อนไขพิเศษ 2 ข้อก่อนเริ่มคำนวณ ระบบใช้ข้อบังคับพื้นฐาน H1–H8 ทุกครั้ง', 'Select 2 special conditions before solving. Mandatory constraints H1–H8 are always enforced.')"
+    :description="tr('เลือกเงื่อนไขพิเศษที่ต้องการได้อิสระ (0–5 ข้อ) ระบบใช้ข้อบังคับพื้นฐาน H1–H8 ทุกครั้ง', 'Select any special conditions (0–5). Mandatory constraints H1–H8 are always enforced.')"
   />
   <div class="grid gap-4 xl:grid-cols-[1.3fr_1fr]">
 
   <section class="card">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <h2 class="text-lg font-bold">{{ tr('เงื่อนไขพิเศษ', 'Special Conditions') }}</h2>
-      <span class="status-chip" :class="chosen.length === 2 ? 'bg-emerald-50 text-primary-700' : 'bg-amber-50 text-amber-800'">{{ tr('เลือกแล้ว', 'Selected') }} {{ chosen.length }}/2</span>
+      <span class="status-chip" :class="chosen.length === 2 ? 'bg-emerald-50 text-primary-700' : 'bg-amber-50 text-amber-800'">{{ tr('เลือกแล้ว', 'Selected') }} {{ chosen.length }}/5</span>
     </div>
-    <div class="mt-3 h-2 overflow-hidden rounded-full bg-slate-100"><div class="h-full rounded-full bg-primary-600" :style="{width: Math.min(chosen.length / 2, 1) * 100 + '%'}"></div></div>
+    <div class="mt-3 h-2 overflow-hidden rounded-full bg-slate-100"><div class="h-full rounded-full bg-primary-600 transition-all" :style="{width: (chosen.length / 5) * 100 + '%'}"></div></div>
     <label v-for="r in RULES" :key="r.id" class="mt-3 flex cursor-pointer items-center gap-3 rounded-xl border p-4 transition-colors" :class="rules[r.id] ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200 hover:bg-slate-50'">
       <span class="icon-tile !size-10 !bg-white border border-slate-200 font-bold">{{ r.id }}</span>
       <span class="min-w-0 flex-1"><span class="font-bold">{{ r.title }}</span><span class="block text-sm text-slate-600">{{ r.desc }}</span></span>
-      <input v-model="rules[r.id]" type="checkbox" class="size-5 shrink-0 accent-emerald-700" :disabled="busy || (!rules[r.id] && chosen.length >= 2)" />
+      <input v-model="rules[r.id]" type="checkbox" class="size-5 shrink-0 accent-emerald-700" :disabled="busy" />
     </label>
-    <p v-if="chosen.length !== 2" class="mt-2 text-sm text-amber-700">{{ tr('โจทย์ให้จับสลาก 2 ข้อ ตรวจว่าเลือกตรงกับที่กรรมการประกาศ', 'Please select exactly 2 conditions matching the competition draw.') }}</p>
+    <p v-if="chosen.length !== 2" class="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-800" role="status">
+      <AlertTriangle class="mt-0.5 size-4 shrink-0" />
+      <span>
+        {{ chosen.length === 0
+          ? tr('คำเตือน: โจทย์แข่งกำหนดเงื่อนไขพิเศษ 2 ข้อตามที่กรรมการจับสลาก (ตอนนี้เลือก 0 ข้อ — จะจัดด้วยข้อบังคับพื้นฐาน H1–H8 เท่านั้น)', 'Warning: The competition draw uses 2 special conditions (0 selected — solving with mandatory H1–H8 only).')
+          : tr(`คำเตือน: โจทย์แข่งกำหนดเงื่อนไขพิเศษ 2 ข้อตามที่กรรมการจับสลาก (ตอนนี้เลือก ${chosen.length} ข้อ — ยังสามารถเริ่มจัดตารางได้ตามปกติ)`, `Warning: The competition draw uses 2 special conditions (${chosen.length} selected — you can still run the solver).`) }}
+      </span>
+    </p>
   </section>
 
   <section class="card self-start">
@@ -228,7 +240,7 @@ const statusLabel = computed(() => ({
       </ul>
     </details>
     <div class="mt-4 flex flex-wrap items-center gap-3">
-      <button class="btn" :disabled="!store.ready || busy || cancelling || chosen.length !== 2" @click="start">{{ status === 'failed' ? tr('ลองใหม่', 'Retry') : tr('เริ่มจัดตาราง', 'Start Scheduling') }}</button>
+      <button class="btn" :disabled="!store.ready || busy || cancelling" @click="start">{{ status === 'failed' ? tr('ลองใหม่', 'Retry') : tr('เริ่มจัดตาราง', 'Start Scheduling') }}</button>
       <button v-if="jobId && ['queued', 'running'].includes(status)" class="btn-ghost" :disabled="cancelling" @click="cancel">{{ tr('ยกเลิก', 'Cancel') }}</button>
     </div>
     <p v-if="!store.ready" class="mt-2 text-sm text-amber-700">{{ tr('ต้องนำเข้าครบ 7 ไฟล์และไม่มีข้อผิดพลาดก่อน', 'Upload all 7 files with zero errors first.') }} <RouterLink to="/validate" class="underline">{{ tr('ตรวจสอบข้อมูล', 'Validate Data') }}</RouterLink></p>
@@ -242,7 +254,7 @@ const statusLabel = computed(() => ({
       <li v-for="(item, index) in [...importIssues, ...(solver?.diagnosis ?? [])]" :key="index">{{ item.message ?? item }}<span v-if="item.fix"> · {{ item.fix }}</span></li>
     </ul>
     <RouterLink v-if="importIssues.length" to="/validate" class="mt-2 inline-block text-primary-700 underline">{{ tr('กลับไปตรวจสอบข้อมูล', 'Return to Validation') }}</RouterLink>
-    <p v-if="submitted.length" class="mt-1 text-sm text-slate-600">{{ tr('เงื่อนไขที่ส่ง', 'Rules:') }} {{ submitted.join(', ') }} · Seed {{ solver?.seed ?? seed }}</p>
+    <p v-if="status !== 'idle'" class="mt-1 text-sm text-slate-600">{{ tr('เงื่อนไขที่ส่ง', 'Rules:') }} {{ submitted.length ? submitted.join(', ') : tr('ไม่มี (เฉพาะ H1–H8)', 'None (H1–H8 only)') }} · Seed {{ solver?.seed ?? seed }}</p>
     <p v-if="scheduleId && changedRules" class="mt-2 text-sm text-amber-700">{{ tr('ตารางนี้ใช้เงื่อนไขชุดก่อนหน้า กดเริ่มจัดตารางเพื่อใช้ชุดที่เลือกใหม่', 'The displayed schedule used earlier rules. Run again to apply your updated selection.') }}</p>
     <RouterLink v-if="status === 'succeeded'" :to="{ path: '/timetable', query: { scheduleId } }" class="btn mt-3">{{ tr('ดูตารางเรียน', 'Open Timetable') }}</RouterLink>
   </section>
