@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeftRight, CalendarDays, Merge, Move, Split, Undo2, X } from 'lucide-vue-next'
+import { RULES } from '../lib/checkSchedule'
 import TimetableGrid from '../components/TimetableGrid.vue'
 import { KEY, MODES, timetableNames } from '../lib/timetableSections'
 import { useDataset } from '../stores/dataset'
@@ -92,6 +93,29 @@ const entityMap = computed(() => ({
 
 const nameOf = computed(() => timetableNames(tables.value))
 const selectedRows = computed(() => rows.value.filter((row) => row[KEY[mode.value]] === selected.value))
+
+const filters = ref([])
+const enabledRules = computed(() => RULES.filter(([code]) => 'ABCDE'.includes(code) && rulesMap.value[code]))
+watch(scheduleId, () => { filters.value = [] })
+const ruleLabels = computed(() => {
+  if (!filters.value.length) return null
+  const labels = new Map()
+  for (const row of selectedRows.value) {
+    const subject = entityMap.value.subject.get(String(row.subject_id))
+    const room = entityMap.value.room.get(String(row.room_id))
+    const special = ['HR01', 'ACT01'].includes(row.subject_id)
+    const matches = {
+      A: !special && room && `A · ${room.room_name || room.room_type}`,
+      B: entityMap.value.teacher.get(String(row.teacher_id))?.role === 'Leader' && 'B · ครูหัวหน้า',
+      C: row.subject_id === 'HR01' && 'C · โฮมรูม',
+      D: row.subject_id === 'ACT01' && 'D · กิจกรรม',
+      E: row.subject_id !== 'ACT01' && Number(subject?.practice) > 0 && 'E · วิชาปฏิบัติ',
+    }
+    labels.set(row, filters.value.map((code) => matches[code]).filter(Boolean))
+  }
+  return labels
+})
+const matchingPeriods = computed(() => selectedRows.value.filter((row) => ruleLabels.value?.get(row)?.length).length)
 
 const options = computed(() => {
   const names = nameOf.value[mode.value]
@@ -679,7 +703,12 @@ onBeforeUnmount(() => destinationsController?.abort())
   <template v-if="rows.length && !loading">
     <p v-if="!slots.length" class="mt-3 text-amber-700">นำเข้าไฟล์ช่วงเวลาเพื่อแสดงตารางและคำนวณตัวชี้วัด</p>
     <section class="card mt-4">
-    <h2 class="mb-3 text-lg font-bold">เลือกมุมมองตาราง</h2>
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <h2 class="text-lg font-bold">เลือกมุมมองตาราง</h2>
+      <div role="group" aria-label="รูปแบบตาราง" class="inline-flex gap-1 rounded-xl border border-primary-700 bg-white p-1">
+        <button v-for="style in [{ mono: false, label: 'ตารางสีสัน' }, { mono: true, label: 'ตารางขาวดำ' }]" :key="style.label" type="button" class="rounded-lg px-4 py-2 font-bold" :class="formal === style.mono ? 'bg-primary-700 text-white' : 'text-primary-900 hover:bg-primary-50'" :aria-pressed="formal === style.mono" :disabled="savingImage" @click="formal = style.mono">{{ style.label }}</button>
+      </div>
+    </div>
     <div class="flex flex-wrap gap-2">
       <button v-for="[key, label] in MODES" :key="key" class="rounded-lg px-4 py-2" :aria-pressed="mode === key" :class="mode === key ? 'bg-primary-700 text-white' : 'bg-white hover:bg-slate-100'" @click="mode = key">{{ label }}</button>
       <input v-model="query" type="search" placeholder="ค้นหาจากรหัสหรือชื่อ" aria-label="ค้นหาจากรหัสหรือชื่อ" class="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2" />
@@ -688,6 +717,15 @@ onBeforeUnmount(() => destinationsController?.abort())
         <option v-for="o in options" :key="o" :value="o">{{ o }} · {{ nameOf[mode][o] ?? '' }}</option>
       </select>
     </div>
+    <fieldset v-if="enabledRules.length" class="mt-4">
+      <legend class="text-sm font-semibold">เน้นคาบตามเงื่อนไขที่ใช้จัดตาราง</legend>
+      <div class="mt-2 flex flex-wrap gap-2">
+        <label v-for="[code, title] in enabledRules" :key="code" class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm" :class="filters.includes(code) ? 'border-primary-700 bg-primary-50' : 'border-slate-300'">
+          <input v-model="filters" type="checkbox" :value="code" class="accent-emerald-700" />{{ code }} · {{ title }}
+        </label>
+      </div>
+      <p v-if="filters.length" role="status" class="mt-2 text-sm">คาบที่เกี่ยวข้อง {{ matchingPeriods }} จาก {{ selectedRows.length }} คาบในมุมมองนี้</p>
+    </fieldset>
     <div class="mt-3 flex flex-wrap items-center gap-2">
       <template v-if="slots.length">
         <button
@@ -719,7 +757,6 @@ onBeforeUnmount(() => destinationsController?.abort())
         >
           <Undo2 class="h-4 w-4" />ย้อนกลับ<span v-if="undoDepth"> ({{ undoDepth }})</span>
         </button>
-        <button class="btn-ghost" :aria-pressed="formal" :class="{ 'ring-1 ring-slate-700': formal }" :disabled="savingImage" @click="formal = !formal">ตารางขาวดำ</button>
         <button class="btn-ghost" :disabled="savingImage || !selected" @click="saveImage">{{ savingImage ? 'กำลังสร้างรูป…' : 'ดาวน์โหลด PNG' }}</button>
       </template>
     </div>
@@ -774,6 +811,8 @@ onBeforeUnmount(() => destinationsController?.abort())
         :slots="slots"
         :names="nameOf.subject" :teachers="nameOf.teacher"
         :colors="hue"
+        :rule-labels="ruleLabels"
+        :leader-meeting="filters.includes('B') && mode === 'teacher' && entityMap.teacher.get(String(selected))?.role === 'Leader'"
         :mode="mode"
         :formal="formal"
         :editable="canEdit"
