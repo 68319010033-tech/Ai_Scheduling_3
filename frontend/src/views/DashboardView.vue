@@ -18,6 +18,14 @@ const steps = [
   { to: '/timetable', label: 'ดูตารางเรียน', icon: CalendarDays, detail: 'ดูผลตามกลุ่ม ครู หรือห้อง' },
   { to: '/export', label: 'ส่งออก', icon: Download, detail: 'ตรวจผลและดาวน์โหลดไฟล์' },
 ]
+const currentStep = computed(() => steps.findIndex(s => s.to === next.value.to))
+const stepStatus = (index) => {
+  if (index === 0 && store.allFilesReady) return 'done'
+  if (index === 1 && store.ready) return 'done'
+  if (index === currentStep.value) return 'current'
+  if (index >= 3 && scheduleResult.value?.rows.length) return 'available'
+  return 'pending'
+}
 </script>
 
 <template>
@@ -58,9 +66,14 @@ const steps = [
       </section>
       <section class="card">
         <h2 class="text-lg font-bold">ขั้นตอนการทำงาน</h2>
-        <p class="mt-1 text-sm text-slate-500">ไปยังขั้นตอนที่ต้องการได้ทันที</p>
-        <RouterLink v-for="(s, i) in steps" :key="s.to" :to="s.to" class="mt-3 flex items-center gap-3 rounded-xl border border-slate-200 p-3 transition hover:border-emerald-300 hover:bg-primary-50">
-          <span class="icon-tile"><component :is="s.icon" class="size-5" /></span><div class="min-w-0 flex-1"><p class="font-semibold">{{ i + 1 }}. {{ s.label }}</p><p class="text-xs text-slate-500">{{ s.detail }}</p></div><ArrowRight class="size-4 shrink-0 text-slate-400" />
+        <p class="mt-1 text-sm text-slate-500">เริ่มจากขั้นตอนที่แนะนำ แล้วทำตามลำดับ</p>
+        <RouterLink v-for="(s, i) in steps" :key="s.to" :to="s.to" class="mt-3 flex items-center gap-3 rounded-xl border p-3 transition hover:border-emerald-300 hover:bg-primary-50" :class="stepStatus(i) === 'current' ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200'" :aria-current="stepStatus(i) === 'current' ? 'step' : undefined">
+          <span class="icon-tile" :class="stepStatus(i) === 'current' ? '!bg-primary-700 !text-white' : ''"><CheckCircle2 v-if="stepStatus(i) === 'done'" class="size-5" /><component :is="s.icon" v-else class="size-5" /></span>
+          <div class="min-w-0 flex-1"><p class="font-semibold">{{ i + 1 }}. {{ s.label }}</p><p class="text-xs text-slate-500">{{ s.detail }}</p></div>
+          <span v-if="stepStatus(i) === 'current'" class="status-chip !px-2 bg-primary-700 text-white">ทำต่อ</span>
+          <span v-else-if="stepStatus(i) === 'done'" class="text-xs font-semibold text-primary-700">ครบแล้ว</span>
+          <span v-else-if="stepStatus(i) === 'available'" class="text-xs font-semibold text-primary-700">เปิดได้</span>
+          <ArrowRight v-else class="size-4 shrink-0 text-slate-400" />
         </RouterLink>
       </section>
     </div>

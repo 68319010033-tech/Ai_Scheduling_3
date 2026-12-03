@@ -128,7 +128,7 @@ const LABEL = { idle: 'ยังไม่เริ่ม', importing: 'กำล
 
 <template>
   <div class="workspace">
-  <WorkflowHeader :step="3" title="จัดตารางอัตโนมัติ" description="กำหนดเงื่อนไขพิเศษ 2 ข้อก่อนเริ่มคำนวณ ระบบใช้ข้อบังคับพื้นฐาน H1–H8 ทุกครั้ง" />
+  <WorkflowHeader title="จัดตารางอัตโนมัติ" description="กำหนดเงื่อนไขพิเศษ 2 ข้อก่อนเริ่มคำนวณ ระบบใช้ข้อบังคับพื้นฐาน H1–H8 ทุกครั้ง" />
   <div class="grid gap-4 xl:grid-cols-[1.3fr_1fr]">
 
   <section class="card">

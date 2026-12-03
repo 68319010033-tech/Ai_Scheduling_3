@@ -136,7 +136,7 @@ watch(() => route.query.scheduleId, async (id, _, onCleanup) => {
 
 <template>
   <div class="workspace">
-  <WorkflowHeader :step="4" title="ตารางเรียน" description="สำรวจผลลัพธ์ตามกลุ่มเรียน ครู หรือห้อง พร้อมส่งออกตารางสำหรับใช้งานจริง" />
+  <WorkflowHeader title="ตารางเรียน" description="สำรวจผลลัพธ์ตามกลุ่มเรียน ครู หรือห้อง พร้อมส่งออกตารางสำหรับใช้งานจริง" />
 
   <section class="card flex flex-wrap items-center gap-3">
     <span class="icon-tile"><CalendarDays class="size-5" /></span>

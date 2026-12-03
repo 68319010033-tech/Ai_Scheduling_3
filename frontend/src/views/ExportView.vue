@@ -90,7 +90,7 @@ function chooseRule(id, enabled) {
 
 <template>
   <div class="workspace">
-  <WorkflowHeader :step="5" title="ส่งออกผลลัพธ์" description="ตรวจสอบความถูกต้องของตารางกับข้อมูลต้นทางก่อนดาวน์โหลดไฟล์สำหรับส่งงาน" />
+  <WorkflowHeader title="ส่งออกผลลัพธ์" description="ตรวจสอบความถูกต้องของตารางกับข้อมูลต้นทางก่อนดาวน์โหลดไฟล์สำหรับส่งงาน" />
 
   <section class="card mt-4">
     <div class="flex items-center justify-between gap-2"><h2 class="text-lg font-bold">เงื่อนไขพิเศษที่จับสลาก</h2><span class="status-chip bg-primary-50 text-primary-700">{{ choiceCount }}/2 ข้อ</span></div>
