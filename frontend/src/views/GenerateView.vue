@@ -195,7 +195,7 @@ const statusLabel = computed(() => ({
   <section class="card">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <h2 class="text-lg font-bold">{{ tr('เงื่อนไขพิเศษ', 'Special Conditions') }}</h2>
-      <span class="status-chip" :class="chosen.length === 2 ? 'bg-emerald-50 text-primary-700' : 'bg-amber-50 text-amber-800'">{{ tr('เลือกแล้ว', 'Selected') }} {{ chosen.length }}/5</span>
+      <span class="status-chip bg-primary-50 text-primary-700">{{ tr('เลือกแล้ว', 'Selected') }} {{ chosen.length }}/5</span>
     </div>
     <div class="mt-3 h-2 overflow-hidden rounded-full bg-slate-100"><div class="h-full rounded-full bg-primary-600 transition-all" :style="{width: (chosen.length / 5) * 100 + '%'}"></div></div>
     <label v-for="r in RULES" :key="r.id" class="mt-3 flex cursor-pointer items-center gap-3 rounded-xl border p-4 transition-colors" :class="rules[r.id] ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200 hover:bg-slate-50'">
@@ -203,14 +203,6 @@ const statusLabel = computed(() => ({
       <span class="min-w-0 flex-1"><span class="font-bold">{{ r.title }}</span><span class="block text-sm text-slate-600">{{ r.desc }}</span></span>
       <input v-model="rules[r.id]" type="checkbox" class="size-5 shrink-0 accent-emerald-700" :disabled="busy" />
     </label>
-    <p v-if="chosen.length !== 2" class="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-800" role="status">
-      <AlertTriangle class="mt-0.5 size-4 shrink-0" />
-      <span>
-        {{ chosen.length === 0
-          ? tr('คำเตือน: โจทย์แข่งกำหนดเงื่อนไขพิเศษ 2 ข้อตามที่กรรมการจับสลาก (ตอนนี้เลือก 0 ข้อ — จะจัดด้วยข้อบังคับพื้นฐาน H1–H8 เท่านั้น)', 'Warning: The competition draw uses 2 special conditions (0 selected — solving with mandatory H1–H8 only).')
-          : tr(`คำเตือน: โจทย์แข่งกำหนดเงื่อนไขพิเศษ 2 ข้อตามที่กรรมการจับสลาก (ตอนนี้เลือก ${chosen.length} ข้อ — ยังสามารถเริ่มจัดตารางได้ตามปกติ)`, `Warning: The competition draw uses 2 special conditions (${chosen.length} selected — you can still run the solver).`) }}
-      </span>
-    </p>
   </section>
 
   <section class="card self-start">
