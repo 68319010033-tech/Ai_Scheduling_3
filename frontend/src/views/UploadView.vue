@@ -2,6 +2,7 @@
 import { computed, ref, useTemplateRef } from 'vue'
 import { CheckCircle2, Circle, Download, Trash2, UploadCloud } from 'lucide-vue-next'
 import { useDataset } from '../stores/dataset'
+import { scheduleResult } from '../lib/scheduleResult'
 import { TYPES, TYPE_KEYS, detectType } from '../lib/schema'
 import { downloadCsv, readCsvFile } from '../lib/csv'
 import { tr, typeLabel } from '../lib/preferences'
@@ -128,7 +129,7 @@ async function windowConfirmClear() {
       <p class="text-sm text-slate-500">{{ tr('ตรวจสอบความถูกต้องก่อนจัดตาราง', 'Validate data before running the scheduler') }}</p>
     </div>
     <div class="flex flex-wrap gap-2">
-      <button class="btn-ghost" :disabled="!store.summary.filesReady || busy" @click="windowConfirmClear">{{ tr('ล้างข้อมูลทั้งหมด', 'Clear All') }}</button>
+      <button class="btn-ghost" :disabled="(!store.summary.filesReady && !scheduleResult?.rows?.length) || busy" @click="windowConfirmClear">{{ tr('ล้างข้อมูลทั้งหมด', 'Clear All') }}</button>
       <RouterLink v-if="store.summary.filesReady && !busy" to="/validate" class="btn">{{ tr('ไปตรวจสอบข้อมูล', 'Continue to Validation') }}</RouterLink>
       <button v-else class="btn" disabled>{{ tr('ไปตรวจสอบข้อมูล', 'Continue to Validation') }}</button>
     </div>

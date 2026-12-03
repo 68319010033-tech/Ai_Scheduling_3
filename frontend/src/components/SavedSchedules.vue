@@ -53,7 +53,18 @@ function save() {
 }
 function open() {
   if (selected.value && !pending.value) {
-    router.push({ path: '/timetable', query: { ...route.query, scheduleId: selected.value } })
+    router.push({ path: '/timetable', query: { ...route.query, scheduleId: selected.value, saved: '1' } })
+  }
+}
+
+function closeCurrent() {
+  if (pending.value) return
+  clearScheduleResult()
+  if (route.path === '/timetable' && (route.query.scheduleId || route.query.saved)) {
+    const query = { ...route.query }
+    delete query.scheduleId
+    delete query.saved
+    router.replace({ query })
   }
 }
 
@@ -79,6 +90,7 @@ function removeSelected() {
     if (route.path === '/timetable' && route.query.scheduleId === item.id) {
       const query = { ...route.query }
       delete query.scheduleId
+      delete query.saved
       await router.replace({ query })
     }
     notice.value = tr('ลบตารางแล้ว', 'Schedule deleted')
@@ -94,6 +106,7 @@ function removeSelected() {
       <div class="mt-1 flex flex-wrap gap-2">
         <input id="saved-schedule-name" v-model="name" class="min-w-40 flex-1 rounded-lg border border-slate-300 px-3 py-2" required maxlength="120" />
         <button type="submit" class="btn" :disabled="!!pending || !name.trim()">{{ tr('บันทึกตารางนี้', 'Save Timetable') }}</button>
+        <button type="button" class="btn-ghost" :disabled="!!pending" @click="closeCurrent">{{ tr('ปิดตารางนี้', 'Close') }}</button>
       </div>
     </form>
     <div v-if="schedules.length" class="mt-3">
