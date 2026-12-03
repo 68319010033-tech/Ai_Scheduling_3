@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { BookOpen, LayoutDashboard, Upload, ShieldCheck, Cpu, CalendarDays, Download, Menu, X, CalendarClock, LogOut, Moon, Sun, Languages } from 'lucide-vue-next'
 import { useAuth } from './stores/auth'
+import { useDataset } from './stores/dataset'
 import { clearScheduleResult, scheduleResult } from './lib/scheduleResult'
 import { isDark, lang, toggleLang, toggleTheme, tr } from './lib/preferences'
 import PreferenceControls from './components/PreferenceControls.vue'
@@ -10,6 +11,7 @@ import PreferenceControls from './components/PreferenceControls.vue'
 const route = useRoute()
 const router = useRouter()
 const auth = useAuth()
+const dataset = useDataset()
 const open = ref(false)
 const signingOut = ref(false)
 const signOutError = ref('')
@@ -17,7 +19,11 @@ watch(() => route.fullPath, () => (open.value = false))
 watch(() => auth.user?.id, (id, previous) => {
   const result = scheduleResult.value
   if (result && (previous || (id && (result.ownerId || result.id))) && result.ownerId !== id) clearScheduleResult()
+  if (previous && id !== previous) dataset.clearAll()
   if (!id && previous && route.name !== 'login') router.replace({ name: 'login', query: { next: route.fullPath } })
+}, { immediate: true })
+watch([() => dataset.allFilesReady, () => scheduleResult.value], ([ready, result]) => {
+  if (!ready && result && result.source !== 'saved') clearScheduleResult()
 }, { immediate: true })
 
 async function logout() {

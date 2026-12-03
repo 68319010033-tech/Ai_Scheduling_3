@@ -36,6 +36,7 @@ export const useDataset = defineStore('dataset', () => {
     tables.value = nextTables
     log.value = nextLog
     undoStack.value = []
+    clearScheduleResult()
   }
 
   function setTable(type, t) {

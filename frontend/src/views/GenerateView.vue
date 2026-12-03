@@ -130,7 +130,7 @@ async function check(signal) {
       status.value = 'loadingResult'
       const result = await fetchSchedule(d.scheduleId, { signal })
       if (signal.aborted) return
-      saveScheduleResult({ ...result, id: d.scheduleId, name: result.name || `${tr('ตาราง', 'Schedule')} ${d.scheduleId}` })
+      saveScheduleResult({ ...result, id: d.scheduleId, name: result.name || `${tr('ตาราง', 'Schedule')} ${d.scheduleId}`, source: 'generated' })
       scheduleId.value = d.scheduleId
     }
     lastRequest = null

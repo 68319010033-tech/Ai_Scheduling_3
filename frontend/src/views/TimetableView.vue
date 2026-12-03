@@ -670,21 +670,43 @@ async function saveImage() {
 // ซิงก์ scheduleId ใน URL เพื่อรีเฟรชแล้วกลับมาตารางเดิมได้เสมอ
 watch(scheduleId, (id) => {
   if (id && !route.query.scheduleId) {
-    router.replace({ query: { ...route.query, scheduleId: id } })
+    const query = { ...route.query, scheduleId: id }
+    if (scheduleResult.value?.source === 'saved') query.saved = '1'
+    router.replace({ query })
   }
 }, { immediate: true })
 
-watch(() => route.query.scheduleId, async (id, _, onCleanup) => {
+watch(() => [route.query.scheduleId, route.query.saved], async ([id, saved], _, onCleanup) => {
   loading.value = false
   error.value = ''
   if (typeof id !== 'string' || !id) return
-  if (id === scheduleResult.value?.id && scheduleResult.value?.events?.length) return
+  const fromSaved = saved === '1'
+  if (!fromSaved && !store.allFilesReady) {
+    const query = { ...route.query }
+    delete query.scheduleId
+    delete query.saved
+    router.replace({ query })
+    return
+  }
+  if (id === scheduleResult.value?.id && scheduleResult.value?.events?.length) {
+    if (fromSaved && scheduleResult.value.source !== 'saved') {
+      saveScheduleResult({ ...scheduleResult.value, source: 'saved' })
+    }
+    return
+  }
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   loading.value = true
   try {
     const result = await fetchSchedule(id, { signal: controller.signal })
-    if (!controller.signal.aborted) saveScheduleResult({ ...result, id, name: result.name || `${tr('ตาราง', 'Schedule')} ${id}` })
+    if (!controller.signal.aborted) {
+      saveScheduleResult({
+        ...result,
+        id,
+        name: result.name || `${tr('ตาราง', 'Schedule')} ${id}`,
+        source: fromSaved ? 'saved' : 'generated',
+      })
+    }
   } catch (e) {
     if (!controller.signal.aborted) error.value = `${tr('โหลดตารางไม่สำเร็จ', 'Failed to load timetable')} · ${e.message}`
   } finally {
