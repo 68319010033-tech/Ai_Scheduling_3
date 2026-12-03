@@ -715,9 +715,17 @@ onBeforeUnmount(() => destinationsController?.abort())
   </section>
   <section v-if="!rows.length && !loading" class="empty-state">
     <span class="icon-tile !size-16"><CalendarDays class="size-8" /></span>
-    <h2 class="mt-4 text-xl font-bold">{{ tr('ยังไม่มีผลตารางเรียน', 'No Timetable Yet') }}</h2>
-    <p class="mx-auto mt-2 max-w-md text-sm text-slate-500">{{ tr('เริ่มจัดตารางจากชุดข้อมูลที่ผ่านการตรวจสอบ หรือเปิดตารางที่บันทึกไว้ด้านบน', 'Generate a timetable from your validated dataset or open a saved schedule above.') }}</p>
-    <RouterLink to="/generate" class="btn mt-5">{{ tr('ไปจัดตาราง', 'Go to Generate') }}</RouterLink>
+    <h2 class="mt-4 text-xl font-bold">{{ !store.allFilesReady ? tr('กรุณาอัปโหลดไฟล์ข้อมูลก่อน', 'Upload Input Files First') : !store.ready ? tr('กรุณาตรวจสอบข้อมูลก่อนจัดตาราง', 'Validate Dataset First') : tr('ยังไม่มีผลตารางเรียน', 'No Timetable Yet') }}</h2>
+    <p class="mx-auto mt-2 max-w-md text-sm text-slate-500">
+      {{ !store.allFilesReady
+        ? tr(`นำเข้าแล้ว ${store.summary.filesReady}/7 ไฟล์ กรุณาอัปโหลดไฟล์ CSV ให้ครบก่อนจัดตาราง หรือเปิดตารางที่บันทึกไว้ด้านบน`, `${store.summary.filesReady}/7 files uploaded. Upload all 7 CSV files first, or open a saved schedule above.`)
+        : !store.ready
+          ? tr(`พบข้อผิดพลาด ${store.errors.length} รายการ กรุณาแก้ไขก่อนจัดตาราง หรือเปิดตารางที่บันทึกไว้ด้านบน`, `${store.errors.length} error(s) found. Fix validation issues first, or open a saved schedule above.`)
+          : tr('เริ่มจัดตารางจากชุดข้อมูลที่ผ่านการตรวจสอบ หรือเปิดตารางที่บันทึกไว้ด้านบน', 'Generate a timetable from your validated dataset or open a saved schedule above.') }}
+    </p>
+    <RouterLink :to="!store.allFilesReady ? '/upload' : !store.ready ? '/validate' : '/generate'" class="btn mt-5">
+      {{ !store.allFilesReady ? tr('ไปอัปโหลดไฟล์', 'Go to Upload') : !store.ready ? tr('ไปตรวจสอบข้อมูล', 'Go to Validation') : tr('ไปจัดตาราง', 'Go to Generate') }}
+    </RouterLink>
   </section>
 
   <template v-if="rows.length && !loading">
