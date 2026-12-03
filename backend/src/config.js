@@ -56,5 +56,6 @@ export function getConfig() {
     pythonBin,
     solverTimeLimitSec: Number(process.env.SOLVER_TIME_LIMIT_SEC || (isProd ? 180 : 60)),
     solverWorkers: Number(process.env.SOLVER_WORKERS || (isProd ? 1 : 4)),
+    maxConcurrentSolves: Math.max(1, Number(process.env.MAX_CONCURRENT_SOLVES || 1)),
   }
 }

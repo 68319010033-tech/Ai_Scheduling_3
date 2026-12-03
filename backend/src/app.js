@@ -6,6 +6,7 @@ import { initFirebase } from './lib/firebase.js'
 import { createStore } from './lib/store.js'
 import { AppError, errorHandler } from './lib/errors.js'
 import { createOriginMiddleware } from './middleware/originCheck.js'
+import { requestIdMiddleware } from './middleware/requestId.js'
 import { createRequireAuth } from './middleware/auth.js'
 import { createAuthRouter } from './routes/auth.js'
 import { createRulesRouter } from './routes/rules.js'
@@ -27,6 +28,7 @@ export function createApp(overrides = {}) {
   app.locals.firebase = firebaseState
   app.locals.store = store
 
+  app.use(requestIdMiddleware)
   app.use(createOriginMiddleware(config))
   app.use(express.json({ limit: '15mb' }))
   app.use(cookieParser())

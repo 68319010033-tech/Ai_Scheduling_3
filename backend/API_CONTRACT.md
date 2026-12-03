@@ -20,12 +20,13 @@ npm run dev
 - All routes are prefixed with `/api`.
 - **Auth:** HTTP-only cookies (`ai_sched_access`, `ai_sched_refresh`). Always send `credentials: 'include'` if calling cross-origin. Never put tokens in URLs.
 - **IDs:** Always strings (`"NG01"`, `"NT01"`, `"NR01"`, `"1"`, `"30000-1101"`). Never coerce IDs to numbers/decimals.
-- **Errors:** Consistent JSON envelope:
+- **Errors:** Consistent JSON envelope (every response also includes an `X-Request-Id` header for log tracing):
   ```json
   {
     "error": {
       "code": "VERSION_CONFLICT",
       "message": "Thai/human-readable diagnostic message",
+      "requestId": "req_a1b2c3d4e5f6",
       "details": {}
     }
   }
@@ -92,12 +93,15 @@ Required 7 table types (`type`): `teacher`, `room`, `student_group`, `teach`, `t
 
 | Method & Path | Request | Response |
 |---|---|---|
-| `POST /api/solve-jobs` | Header: `Idempotency-Key: <uuid>`<br>Body: `{ datasetId, datasetVersion, rules: { "room.type_match": true, ... } \| ["A","D"], seed?: 1 }` | `202 { jobId, status: "queued", datasetId, datasetVersion, rules, enabledRuleIds, enabledCodes, seed }` |
-| `GET /api/solve-jobs/:id` | Poll every ~1.5s | `{ jobId, status: "queued" \| "running" \| "succeeded" \| "failed" \| "cancelled", solverStatus, scheduleId, elapsedMs, validationValid, totalViolations, diagnosis, error }` |
-| `POST /api/solve-jobs/:id/cancel` | — | Cancels queued/running job |
+| `POST /api/solve-jobs` | Header: `Idempotency-Key: <uuid>`<br>Body: `{ datasetId, datasetVersion, rules: { "room.type_match": true, ... } \| ["A","D"], seed?: 1 }` | `202 { jobId, requestId, status: "queued", queuePosition, queueLength, maxConcurrentSolves, datasetId, datasetVersion, rules, enabledRuleIds, enabledCodes, seed }` |
+| `GET /api/solve-jobs/queue/status` | — | `{ runningCount, queuedCount, maxConcurrentSolves }` |
+| `GET /api/solve-jobs/:id` | Poll every ~1.5s | `{ jobId, requestId, status: "queued" \| "running" \| "succeeded" \| "failed" \| "cancelled", queuePosition, queueLength, solverStatus, scheduleId, elapsedMs, validationValid, totalViolations, diagnosis, error }` |
+| `POST /api/solve-jobs/:id/cancel` | — | Cancels queued or running job and advances the queue |
+
+- **Sequential queue:** Solve jobs run one at a time (`MAX_CONCURRENT_SOLVES=1`) so simultaneous requests queue cleanly instead of overloading server memory. Interrupted jobs after a server restart auto-recover to `failed` (`SERVER_RESTARTED`).
 
 - On `status === "succeeded"`, open `GET /api/schedules/:scheduleId`.
-- On `INFEASIBLE` / `UNKNOWN`, read `solverStatus` and `diagnosis[]` (distinct from worker/500 errors).
+- On `INFEASIBLE` / `UNKNOWN`, read `solverStatus`, `error` (`{ code, message, where, howToFix }`), and `diagnosis[]` (`[{ code, problem, message, where, howToFix }]` — pinpointing exact bottlenecks, conflicting rule A–E, unschedulable `(groupId, subjectId)` blocks, and concrete fix instructions).
 
 ---
 
@@ -106,14 +110,16 @@ Required 7 table types (`type`): `teacher`, `room`, `student_group`, `teach`, `t
 | Method & Path | Request | Response |
 |---|---|---|
 | `GET /api/schedules` | — | `{ schedules: [...] }` (owner's schedules) |
-| `GET /api/schedules/:id` | — | Full schedule: `events`, enriched `rows`, `validation`, `analytics` (teacher workloads, room utilization, group daily loads), `lookups` (`teachers`, `rooms`, `groups`, `subjects`, `timeslots`) |
+| `GET /api/schedules/:id` | — | Full schedule: `events`, enriched `rows`, `notices` (Thai explanations of period-10 fit / late slots), `softMetrics`, `validation`, `analytics` (teacher workloads, room utilization, group daily loads), `lookups` (`teachers`, `rooms`, `groups`, `subjects`, `timeslots`) |
 | `POST /api/schedules/:id/validate` | Optional `{ rules }` | Independent validator result: `{ valid, totalViolations, expectedPeriods, actualPeriods, rules: [{ id, code, nameTh, enabled, passed, violations, examples }] }` |
 | `POST /api/schedules/:id/save` | `{ name }` | Marks schedule `saved: true` |
 | `DELETE /api/schedules/:id` | — | Deletes schedule |
 | `GET /api/schedules/:id/export?format=csv` | — | Exact AI60-03 5-column `output.csv`: `group_id,timeslot_id,subject_id,teacher_id,room_id` |
 | `GET /api/schedules/:id/export?format=report` | — | Full JSON report with metadata, independent validation, and KPI analytics |
+| `GET /api/schedules/:id/export?format=html` | Optional `&view=all\|group\|teacher\|room` | Printable self-contained Thai HTML timetable (Group/Teacher/Room grids + validation badge + KPIs, Print → Save as PDF) |
 | `POST /api/schedules/:id/available-slots` | `{ blockId, length?, teacherId?, roomId? }` | `{ destinations: [{ day, periods, timeslot_ids, start, end, isCurrent, preferredRoomId, availableRooms, valid }] }` (every offered green destination is verified against `validator.js`) |
-| `POST /api/schedules/:id/edit` | `{ action: "move" \| "swap" \| "split" \| "merge" \| "delete", dryRun?, requireValid?, ... }` | `{ applied, dryRun, valid, events, rows, validation, analytics, notices }` (`422 SCHEDULE_EDIT_INVALID` if `requireValid: true` and invalid) |
+| `POST /api/schedules/:id/edit` | `{ action: "move" \| "swap" \| "split" \| "merge" \| "delete", dryRun?, requireValid?, ... }` | `{ applied, dryRun, valid, canUndo, undoDepth, events, rows, validation, analytics, notices }` (`422 SCHEDULE_EDIT_INVALID` if `requireValid: true` and invalid) |
+| `POST /api/schedules/:id/undo` | — | Reverts the most recent applied manual edit (up to 10 steps) and re-validates |
 
 ### Edit Payload Examples
 - **Move:** `{ action: "move", blockId, timeslotIds: ["1","2"], roomId: "NR01", dryRun: false, requireValid: true }`
