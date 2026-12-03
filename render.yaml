@@ -1,12 +1,13 @@
 services:
   - type: web
-    name: ai-scheduling-backend
+    name: ai-scheduling-3
     runtime: docker
-    rootDir: backend
-    dockerfilePath: ./Dockerfile
+    branch: codex/frontend-backend
+    dockerContext: .
+    dockerfilePath: ./backend/Dockerfile.render
     plan: free
     region: singapore
-    autoDeploy: true
+    autoDeployTrigger: commit
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
@@ -16,7 +17,7 @@ services:
       - key: DB_ADAPTER
         value: firebase
       - key: COOKIE_SAMESITE
-        value: none
+        value: lax
       - key: SOLVER_TIME_LIMIT_SEC
         value: "180"
       - key: SOLVER_WORKERS
@@ -25,17 +26,9 @@ services:
         generateValue: true
       - key: JWT_REFRESH_SECRET
         generateValue: true
-      - key: APP_ORIGIN
-        sync: false
       - key: FIREBASE_DATABASE_URL
         value: https://aischeduling3-default-rtdb.asia-southeast1.firebasedatabase.app/
       - key: FIREBASE_SERVICE_ACCOUNT_JSON
-        sync: false
-      - key: GOOGLE_CLIENT_ID
-        sync: false
-      - key: BREVO_API_KEY
-        sync: false
-      - key: BREVO_SENDER_EMAIL
         sync: false
       - key: BREVO_SENDER_NAME
         value: AI Scheduling

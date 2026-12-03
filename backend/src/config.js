@@ -8,7 +8,7 @@ export function getConfig() {
   const port = Number(process.env.PORT || 3000)
   const nodeEnv = process.env.NODE_ENV || 'development'
   const isProd = nodeEnv === 'production'
-  const rawOrigins = process.env.APP_ORIGIN || 'http://localhost:5173'
+  const rawOrigins = process.env.APP_ORIGIN || process.env.RENDER_EXTERNAL_URL || 'http://localhost:5173'
   const allowedOrigins = rawOrigins
     .split(',')
     .map((o) => o.trim().replace(/\/+$/, ''))
@@ -36,6 +36,7 @@ export function getConfig() {
 
   return {
     backendRoot,
+    frontendDist: process.env.FRONTEND_DIST || '',
     port,
     nodeEnv,
     isProd,

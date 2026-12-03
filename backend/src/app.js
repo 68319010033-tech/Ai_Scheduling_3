@@ -1,5 +1,6 @@
 import express from 'express'
 import cookieParser from 'cookie-parser'
+import path from 'node:path'
 import { getConfig } from './config.js'
 import { initFirebase } from './lib/firebase.js'
 import { createStore } from './lib/store.js'
@@ -54,6 +55,14 @@ export function createApp(overrides = {}) {
       )
     )
   })
+
+  if (config.frontendDist) {
+    app.use(express.static(config.frontendDist))
+    app.get('/{*page}', (req, res, next) => {
+      if (!req.accepts('html') || path.extname(req.path)) return next()
+      return res.sendFile('index.html', { root: config.frontendDist })
+    })
+  }
 
   app.use(errorHandler)
 

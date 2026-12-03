@@ -1,0 +1,28 @@
+FROM node:24-bookworm-slim AS frontend-build
+WORKDIR /workspace/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --include=dev
+COPY frontend/index.html frontend/vite.config.js ./
+COPY frontend/public ./public
+COPY frontend/src ./src
+RUN npm run build
+
+FROM node:24-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3 python3-venv ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY backend/package.json backend/package-lock.json ./
+RUN npm ci --omit=dev
+COPY backend/worker/requirements.txt ./worker/requirements.txt
+RUN python3 -m venv /app/.venv \
+    && /app/.venv/bin/pip install --no-cache-dir -r ./worker/requirements.txt \
+    && /app/.venv/bin/python -c "from ortools.sat.python import cp_model"
+COPY backend/src ./src
+COPY backend/worker ./worker
+COPY --from=frontend-build /workspace/frontend/dist ./public
+
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 PYTHON_BIN=/app/.venv/bin/python FRONTEND_DIST=/app/public
+EXPOSE 3000
+CMD ["npm", "start"]
