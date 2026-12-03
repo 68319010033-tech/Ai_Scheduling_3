@@ -1,6 +1,8 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { Download, FileCheck, FileSpreadsheet, AlertTriangle } from 'lucide-vue-next'
+import { Download, FileCheck, FileSpreadsheet, FileText, AlertTriangle } from 'lucide-vue-next'
+import TimetablePrint from '../components/TimetablePrint.vue'
+import { timetableNames, timetableSections } from '../lib/timetableSections'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { useDataset } from '../stores/dataset'
 import { downloadCsv } from '../lib/csv'
@@ -43,6 +45,8 @@ const results = computed(() => {
 const failed = computed(() => results.value.filter((r) => r.state === 'fail'))
 const canDownload = computed(() => results.value.length > 0 && !failed.value.length && choiceCount.value === 2 && serverReport.value?.valid !== false)
 const canExportExcel = computed(() => canDownload.value && ['timeslot', 'subject', 'student_group'].every((key) => tables.value[key]?.length))
+
+const pdfSections = computed(() => timetableSections(rows.value, timetableNames(tables.value)))
 
 async function exportExcel() {
   if (!canExportExcel.value || exporting.value) return
@@ -93,9 +97,17 @@ function chooseRule(id, enabled) {
   </section>
 
   <section v-else class="empty-state"><FileCheck class="mx-auto size-10 text-slate-300" /><h2 class="mt-3 text-lg font-bold">ยังไม่มีผลการตรวจ</h2><p class="mt-2 text-sm text-slate-500">{{ rows.length ? 'ตรวจความพร้อมของข้อมูลต้นทางด้านบน' : 'จัดตารางหรือเปิดตารางที่บันทึกไว้ก่อนส่งออก' }}</p><RouterLink v-if="!rows.length" to="/timetable" class="btn mt-4">ไปหน้าตารางเรียน</RouterLink></section>
-  <div class="mt-5 grid gap-4 sm:grid-cols-2">
+  <div class="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
     <section class="card flex flex-col items-start"><span class="icon-tile"><FileCheck class="size-5" /></span><h2 class="mt-3 font-bold">ไฟล์ผลลัพธ์ CSV</h2><p class="mb-4 text-sm text-slate-500">output.csv สำหรับส่งผลการจัดตาราง</p><button class="btn mt-auto" :disabled="!canDownload" @click="downloadCsv('output.csv', COLS, rows)"><Download class="size-4" /> ดาวน์โหลด output.csv</button></section>
     <section class="card flex flex-col items-start"><span class="icon-tile"><FileSpreadsheet class="size-5" /></span><h2 class="mt-3 font-bold">ตารางเรียน Excel</h2><p class="mb-4 text-sm text-slate-500">สมุดงานแยกตามกลุ่มเรียน พร้อมตารางและรายวิชา</p><button class="btn-ghost mt-auto" :disabled="!canExportExcel || exporting" @click="exportExcel"><Download class="size-4" /> {{ exporting ? 'กำลังสร้าง Excel…' : 'ดาวน์โหลด Excel' }}</button></section>
+    <section class="card flex flex-col items-start">
+      <span class="icon-tile"><FileText class="size-5" /></span>
+      <h2 class="mt-3 font-bold">ตารางเรียน PDF</h2>
+      <p class="mb-4 text-sm text-slate-500">เลือกตารางกลุ่มเรียน ครู หรือห้อง แล้วบันทึกเป็น PDF ขนาด A4</p>
+      <div class="mt-auto">
+        <TimetablePrint :sections="pdfSections" :slots="tables.timeslot ?? []" :subjects="tables.subject ?? []" :disabled="!canDownload || !tables.timeslot?.length" />
+      </div>
+    </section>
   </div>
   <p v-if="failed.length" class="mt-3 flex items-center gap-2 text-sm text-red-700"><AlertTriangle class="size-4" />แก้รายการที่ไม่ผ่านก่อนส่ง</p>
   <p v-if="error" class="mt-2 rounded-lg bg-red-50 px-3 py-2 text-red-700" role="alert">{{ error }}</p>

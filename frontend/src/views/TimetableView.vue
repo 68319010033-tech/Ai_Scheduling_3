@@ -4,6 +4,7 @@ import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeftRight, CalendarDays, Merge, Move, Split, Undo2, X } from 'lucide-vue-next'
 import TimetableGrid from '../components/TimetableGrid.vue'
+import { KEY, MODES, timetableNames, timetableSections } from '../lib/timetableSections'
 import TimetablePrint from '../components/TimetablePrint.vue'
 import { useDataset } from '../stores/dataset'
 import { downloadBlob } from '../lib/csv'
@@ -93,35 +94,8 @@ const entityMap = computed(() => ({
   slot: new Map(T('timeslot').map((r) => [String(r.timeslot_id), r])),
 }))
 
-const nameOf = computed(() => ({
-  group: Object.fromEntries(T('student_group').map((r) => [r.group_id, r.group_name])),
-  teacher: Object.fromEntries(T('teacher').map((r) => [r.teacher_id, r.teacher_name])),
-  room: Object.fromEntries(T('room').map((r) => [r.room_id, r.room_name])),
-  subject: Object.fromEntries(T('subject').map((r) => [r.subject_id, r.subject_name])),
-}))
-
-const KEY = { group: 'group_id', teacher: 'teacher_id', room: 'room_id' }
-const MODES = [['group', 'กลุ่มเรียน'], ['teacher', 'ครู'], ['room', 'ห้อง']]
-const sections = computed(() => MODES.map(([kind, label]) => {
-  const grouped = new Map()
-  for (const row of rows.value) {
-    const id = row[KEY[kind]]
-    if (!grouped.has(id)) grouped.set(id, [])
-    grouped.get(id).push(row)
-  }
-  const ids = [...new Set([...Object.keys(nameOf.value[kind]), ...grouped.keys()])].filter(Boolean).sort()
-  return {
-    mode: kind,
-    label,
-    entries: ids.map((id) => ({
-      key: `${kind}:${id}`,
-      mode: kind,
-      label,
-      title: [id, nameOf.value[kind][id]].filter(Boolean).join(' · '),
-      rows: grouped.get(id) ?? [],
-    })),
-  }
-}))
+const nameOf = computed(() => timetableNames(tables.value))
+const sections = computed(() => timetableSections(rows.value, nameOf.value))
 const selectedRows = computed(() => rows.value.filter((row) => row[KEY[mode.value]] === selected.value))
 
 const options = computed(() => {
