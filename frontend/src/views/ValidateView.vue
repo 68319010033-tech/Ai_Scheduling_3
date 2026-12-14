@@ -42,7 +42,9 @@ const corrections = computed(() => new Map(shownIssues.value.map((issue) =>
 const fixableShown = computed(() => shownIssues.value.filter((issue) => Boolean(corrections.value.get(issue))))
 
 function executeFix(issue, fix) {
-  if (fix.duplicateOf != null) {
+  if (fix.removeBlank) {
+    store.removeRow(issue.type, issue.row, 'ระบบลบแถวว่างตามที่ผู้ใช้ยืนยัน')
+  } else if (fix.duplicateOf != null) {
     store.removeRow(issue.type, issue.row, 'ระบบลบแถวซ้ำตามที่ผู้ใช้ยืนยัน')
   } else if (fix.restored) {
     store.addRow(fix.target, fix.restored)
@@ -54,20 +56,25 @@ function executeFix(issue, fix) {
 async function applyCorrection(issue) {
   const fix = corrections.value.get(issue)
   if (!fix) return
-  const preview = fix.duplicateOf != null
+  const preview = fix.removeBlank
     ? tr(
-        `ลบแถวซ้ำใน ${issue.file} แถว ${issue.row + 1} (ข้อมูลเหมือนกับแถว ${fix.duplicateOf + 1})`,
-        `Delete duplicate row ${issue.row + 1} in ${issue.file} (identical to row ${fix.duplicateOf + 1})?`
+        `ลบแถวว่างเปล่าใน ${issue.file} แถว ${issue.row + 1}`,
+        `Delete blank row ${issue.row + 1} in ${issue.file}?`
       )
-    : fix.restored
+    : fix.duplicateOf != null
       ? tr(
-          `กู้แถว ${fix.id} จากประวัติการลบกลับเข้า ${TYPES[fix.target].file} เพื่อใช้กับทุกรายการที่อ้างถึงรหัสนี้`,
-          `Restore deleted row ${fix.id} back into ${TYPES[fix.target].file} for all referencing entries?`
+          `ลบแถวซ้ำใน ${issue.file} แถว ${issue.row + 1} (ข้อมูลเหมือนกับแถว ${fix.duplicateOf + 1})`,
+          `Delete duplicate row ${issue.row + 1} in ${issue.file} (identical to row ${fix.duplicateOf + 1})?`
         )
-      : tr(
-          `${issue.file} แถว ${issue.row + 1} · ${issue.column} จาก “${store.tables[issue.type].rows[issue.row][issue.column]}” เป็น “${fix.value}”`,
-          `${issue.file} row ${issue.row + 1} · ${issue.column} from “${store.tables[issue.type].rows[issue.row][issue.column]}” to “${fix.value}”`
-        )
+      : fix.restored
+        ? tr(
+            `กู้แถว ${fix.id} จากประวัติการลบกลับเข้า ${TYPES[fix.target].file} เพื่อใช้กับทุกรายการที่อ้างถึงรหัสนี้`,
+            `Restore deleted row ${fix.id} back into ${TYPES[fix.target].file} for all referencing entries?`
+          )
+        : tr(
+            `${issue.file} แถว ${issue.row + 1} · ${issue.column} จาก “${store.tables[issue.type].rows[issue.row][issue.column]}” เป็น “${fix.value}”`,
+            `${issue.file} row ${issue.row + 1} · ${issue.column} from “${store.tables[issue.type].rows[issue.row][issue.column]}” to “${fix.value}”`
+          )
   if (!await confirmation.value.ask(preview, tr('ยืนยันการแก้ไข', 'Apply Fix')) || corrections.value.get(issue) !== fix) return
   executeFix(issue, fix)
 }
@@ -83,13 +90,18 @@ async function applyAllCorrections() {
     tr(`แก้ทั้งหมด (${count})`, `Fix All (${count})`)
   )
   if (!ok) return
-  // วนแก้ทีละรายการจากรายการล่าสุด (ทำจากแถวล่างขึ้นบนสำหรับแถวซ้ำเพื่อกันเลขแถวเลื่อน)
+  // วนแก้ทีละรายการ: ทำการแก้รหัสหลักก่อน -> แก้ช่องข้อมูล -> ลบแถวซ้ำ/แถวว่างจากล่างขึ้นบนเพื่อกันเลขแถวเลื่อน
   for (let guard = 0; guard < 500; guard++) {
     const candidates = shownIssues.value
       .map((issue) => ({ issue, fix: suggestCorrection(issue, store.tables, store.undoStack) }))
       .filter((x) => x.fix)
     if (!candidates.length) break
-    const nonDelete = candidates.find((x) => x.fix.duplicateOf == null)
+    const primaryFix = candidates.find((x) => x.issue.suggestedValue)
+    if (primaryFix) {
+      executeFix(primaryFix.issue, primaryFix.fix)
+      continue
+    }
+    const nonDelete = candidates.find((x) => x.fix.duplicateOf == null && !x.fix.removeBlank)
     if (nonDelete) {
       executeFix(nonDelete.issue, nonDelete.fix)
       continue

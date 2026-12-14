@@ -1,5 +1,5 @@
-import { TYPES, TYPE_KEYS } from './schema'
-import { tr } from './preferences'
+import { TYPES, TYPE_KEYS } from './schema.js'
+import { tr } from './preferences.js'
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']
 const isInt = (v) => /^\d+$/.test(String(v ?? '').trim())
@@ -35,13 +35,24 @@ export function validateAll(tables) {
       continue
     }
     rows[type] = t.rows
-    t.rows.forEach((r, i) => TYPES[type].columns.forEach((c) => {
-      if (!filled(r[c])) {
-        add('error', type, i, c,
-          tr(`ช่อง ${c} ว่าง`, `Field ${c} is empty`),
-          tr('กรอกค่าให้ครบ หรือลบแถวที่ไม่ใช้', 'Fill in the value or delete unused rows'))
+    t.rows.forEach((r, i) => {
+      const cols = TYPES[type].columns
+      if (cols.every((c) => !filled(r[c]))) {
+        add('error', type, i, cols[0],
+          tr('แถวว่างเปล่าทั้งแถว', 'Entire row is blank'),
+          tr('ลบแถวว่างที่ไม่ใช้ออก', 'Remove the empty row'),
+          undefined,
+          { blankRow: true })
+        return
       }
-    }))
+      cols.forEach((c) => {
+        if (!filled(r[c])) {
+          add('error', type, i, c,
+            tr(`ช่อง ${c} ว่าง`, `Field ${c} is empty`),
+            tr('กรอกค่าให้ครบ หรือลบแถวที่ไม่ใช้', 'Fill in the value or delete unused rows'))
+        }
+      })
+    })
   }
 
   // 2) รหัสหลักซ้ำ
@@ -97,6 +108,46 @@ export function validateAll(tables) {
   ref('register', 'group_id', 'student_group', 'กลุ่มเรียน', 'group')
   ref('register', 'subject_id', 'subject', 'วิชา', 'subject')
   ref('student_group', 'advisor', 'teacher', 'ครู', 'teacher')
+
+  // 3.5) ตรวจรหัสหลักใน subject.csv ที่พิมพ์ _ แทน - (เช่น 30000_1201 ขณะที่ตารางอื่นใช้ 30000-1201)
+  if (rows.subject && (rows.register || rows.teach)) {
+    const usedSubjectIds = new Set([
+      ...(rows.register ?? []).map((r) => String(r.subject_id ?? '').trim()),
+      ...(rows.teach ?? []).map((r) => String(r.subject_id ?? '').trim()),
+    ].filter(Boolean))
+    rows.subject.forEach((r, i) => {
+      const sid = String(r.subject_id ?? '').trim()
+      if (!sid || usedSubjectIds.has(sid)) return
+      const hyphenated = sid.replace(/[_–—]+/g, '-')
+      if (hyphenated !== sid && usedSubjectIds.has(hyphenated) && !ids.subject?.has(hyphenated)) {
+        add('error', 'subject', i, 'subject_id',
+          tr(`รหัสวิชา "${sid}" ใช้เครื่องหมายผิดรูปแบบ (ไฟล์ลงทะเบียนใช้ "${hyphenated}")`, `Subject ID "${sid}" uses a different separator (other files use "${hyphenated}")`),
+          tr(`แก้เป็น "${hyphenated}" เพื่อให้ตรงกับ teach.csv และ register.csv`, `Change to "${hyphenated}" to match teach.csv and register.csv`),
+          undefined,
+          { suggestedValue: hyphenated })
+      }
+    })
+  }
+
+  // 3.6) ตรวจรหัสครูหลักพิมพ์ตัวเล็ก (เช่น nt22 ขณะที่ตารางอื่นใช้ NT22)
+  if (rows.teacher && (rows.teach || rows.student_group)) {
+    const usedTeacherIds = new Set([
+      ...(rows.teach ?? []).map((r) => String(r.teacher_id ?? '').trim()),
+      ...(rows.student_group ?? []).map((r) => String(r.advisor ?? '').trim()),
+    ].filter(Boolean))
+    rows.teacher.forEach((r, i) => {
+      const tid = String(r.teacher_id ?? '').trim()
+      if (!tid || usedTeacherIds.has(tid)) return
+      const upper = tid.toUpperCase()
+      if (upper !== tid && usedTeacherIds.has(upper) && !ids.teacher?.has(upper)) {
+        add('error', 'teacher', i, 'teacher_id',
+          tr(`รหัสครู "${tid}" พิมพ์ตัวพิมพ์เล็กไม่ตรงกับไฟล์อื่น ("${upper}")`, `Teacher ID "${tid}" casing does not match other files ("${upper}")`),
+          tr(`แก้เป็น "${upper}" เพื่อให้ตรงกับ teach.csv และ student_group.csv`, `Change to "${upper}" to match teach.csv and student_group.csv`),
+          undefined,
+          { suggestedValue: upper })
+      }
+    })
+  }
 
   // 4) ชนิดข้อมูล
   rows.teacher?.forEach((r, i) => {
@@ -156,11 +207,17 @@ export function validateAll(tables) {
         tr('แก้เป็นเลขคาบ 1–10', 'Use period numbers 1–10'))
     }
     const s = toMin(r.start), e = toMin(r.end)
-    if ((filled(r.start) && s === null) || (filled(r.end) && e === null)) {
+    if (filled(r.start) && s === null) {
       add('error', 'timeslot', i, 'start',
-        tr('รูปแบบเวลาต้องเป็น HH:MM', 'Time format must be HH:MM'),
+        tr(`เวลาเริ่ม "${r.start}" ต้องเป็นรูปแบบ HH:MM`, `Start time "${r.start}" must be HH:MM`),
         tr('เช่น 08:00', 'Example: 08:00'))
-    } else if (s !== null && e !== null && s >= e) {
+    }
+    if (filled(r.end) && e === null) {
+      add('error', 'timeslot', i, 'end',
+        tr(`เวลาสิ้นสุด "${r.end}" ต้องเป็นรูปแบบ HH:MM`, `End time "${r.end}" must be HH:MM`),
+        tr('เช่น 09:00', 'Example: 09:00'))
+    }
+    if (s !== null && e !== null && s >= e) {
       add('error', 'timeslot', i, 'end',
         tr('เวลาเริ่มต้องน้อยกว่าเวลาสิ้นสุด', 'Start time must be earlier than end time'),
         tr('ตรวจเวลา start/end', 'Check start and end times'))
