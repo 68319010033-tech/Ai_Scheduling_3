@@ -14,8 +14,8 @@ function usable(tables, type) {
 
 export function validateAll(tables) {
   const issues = []
-  const add = (severity, type, row, column, message, fix, reference) =>
-    issues.push({ severity, type, file: TYPES[type].file, row, column, message, fix, reference })
+  const add = (severity, type, row, column, message, fix, reference, extra = null) =>
+    issues.push({ severity, type, file: TYPES[type].file, row, column, message, fix, reference, ...(extra ?? {}) })
   const rows = {}
 
   // 1) โครงสร้างไฟล์และช่องว่าง
@@ -56,7 +56,9 @@ export function validateAll(tables) {
       if (ids[type].has(v)) {
         add('error', type, i, key,
           tr(`รหัส ${v} ซ้ำ`, `Duplicate ID ${v}`),
-          tr('รหัสต้องไม่ซ้ำกัน ตรวจว่าเป็นข้อมูลซ้ำหรือพิมพ์รหัสผิด', 'IDs must be unique. Check for duplicate rows or typos.'))
+          tr('รหัสต้องไม่ซ้ำกัน ตรวจว่าเป็นข้อมูลซ้ำหรือพิมพ์รหัสผิด', 'IDs must be unique. Check for duplicate rows or typos.'),
+          undefined,
+          { duplicatePair: true })
       }
       ids[type].add(v)
     })
@@ -67,7 +69,9 @@ export function validateAll(tables) {
     const seen = new Set()
     rows[type].forEach((r, i) => {
       const k = `${r[a]}|${r[b]}`
-      if (seen.has(k)) add(severity, type, i, b, tr(`คู่ ${r[a]} – ${r[b]} ซ้ำ`, `Duplicate pair ${r[a]} – ${r[b]}`), hint)
+      if (seen.has(k)) {
+        add(severity, type, i, b, tr(`คู่ ${r[a]} – ${r[b]} ซ้ำ`, `Duplicate pair ${r[a]} – ${r[b]}`), hint, undefined, { duplicatePair: true })
+      }
       seen.add(k)
     })
   }

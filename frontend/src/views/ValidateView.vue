@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
-import { AlertTriangle, CheckCircle2, Download, Plus, Trash2, Undo2, XCircle } from 'lucide-vue-next'
+import { AlertTriangle, CheckCircle2, Download, Plus, Sparkles, Trash2, Undo2, XCircle } from 'lucide-vue-next'
 import { useDataset } from '../stores/dataset'
 import { TYPES, TYPE_KEYS } from '../lib/schema'
 import { suggestCorrection } from '../lib/autoCorrect'
@@ -39,22 +39,64 @@ const shownIssues = computed(() => store.issues.filter((i) => filter.value === '
 const corrections = computed(() => new Map(shownIssues.value.map((issue) =>
   [issue, suggestCorrection(issue, store.tables, store.undoStack)]
 )))
+const fixableShown = computed(() => shownIssues.value.filter((issue) => Boolean(corrections.value.get(issue))))
+
+function executeFix(issue, fix) {
+  if (fix.duplicateOf != null) {
+    store.removeRow(issue.type, issue.row, 'ระบบลบแถวซ้ำตามที่ผู้ใช้ยืนยัน')
+  } else if (fix.restored) {
+    store.addRow(fix.target, fix.restored)
+  } else {
+    store.editCell(issue.type, issue.row, issue.column, fix.value, 'ระบบแก้ตามที่ผู้ใช้ยืนยัน')
+  }
+}
 
 async function applyCorrection(issue) {
   const fix = corrections.value.get(issue)
   if (!fix) return
-  const preview = fix.restored
+  const preview = fix.duplicateOf != null
     ? tr(
-        `กู้แถว ${fix.id} จากประวัติการลบกลับเข้า ${TYPES[fix.target].file} เพื่อใช้กับทุกรายการที่อ้างถึงรหัสนี้`,
-        `Restore deleted row ${fix.id} back into ${TYPES[fix.target].file} for all referencing entries?`
+        `ลบแถวซ้ำใน ${issue.file} แถว ${issue.row + 1} (ข้อมูลเหมือนกับแถว ${fix.duplicateOf + 1})`,
+        `Delete duplicate row ${issue.row + 1} in ${issue.file} (identical to row ${fix.duplicateOf + 1})?`
       )
-    : tr(
-        `${issue.file} แถว ${issue.row + 1} · ${issue.column} จาก “${store.tables[issue.type].rows[issue.row][issue.column]}” เป็น “${fix.value}”`,
-        `${issue.file} row ${issue.row + 1} · ${issue.column} from “${store.tables[issue.type].rows[issue.row][issue.column]}” to “${fix.value}”`
-      )
+    : fix.restored
+      ? tr(
+          `กู้แถว ${fix.id} จากประวัติการลบกลับเข้า ${TYPES[fix.target].file} เพื่อใช้กับทุกรายการที่อ้างถึงรหัสนี้`,
+          `Restore deleted row ${fix.id} back into ${TYPES[fix.target].file} for all referencing entries?`
+        )
+      : tr(
+          `${issue.file} แถว ${issue.row + 1} · ${issue.column} จาก “${store.tables[issue.type].rows[issue.row][issue.column]}” เป็น “${fix.value}”`,
+          `${issue.file} row ${issue.row + 1} · ${issue.column} from “${store.tables[issue.type].rows[issue.row][issue.column]}” to “${fix.value}”`
+        )
   if (!await confirmation.value.ask(preview, tr('ยืนยันการแก้ไข', 'Apply Fix')) || corrections.value.get(issue) !== fix) return
-  if (fix.restored) store.addRow(fix.target, fix.restored)
-  else store.editCell(issue.type, issue.row, issue.column, fix.value, 'ระบบแก้ตามที่ผู้ใช้ยืนยัน')
+  executeFix(issue, fix)
+}
+
+async function applyAllCorrections() {
+  const count = fixableShown.value.length
+  if (!count) return
+  const ok = await confirmation.value.ask(
+    tr(
+      `ยืนยันให้ระบบแก้ไขรายการที่แก้ไขอัตโนมัติได้ทั้งหมด ${count} รายการ (รวมลบแถวซ้ำและปรับรูปแบบข้อมูล) หรือไม่? สามารถกดย้อนกลับได้ภายหลัง`,
+      `Apply all ${count} automatic fix(es) (including removing exact duplicates and formatting values)? You can undo anytime.`
+    ),
+    tr(`แก้ทั้งหมด (${count})`, `Fix All (${count})`)
+  )
+  if (!ok) return
+  // วนแก้ทีละรายการจากรายการล่าสุด (ทำจากแถวล่างขึ้นบนสำหรับแถวซ้ำเพื่อกันเลขแถวเลื่อน)
+  for (let guard = 0; guard < 500; guard++) {
+    const candidates = shownIssues.value
+      .map((issue) => ({ issue, fix: suggestCorrection(issue, store.tables, store.undoStack) }))
+      .filter((x) => x.fix)
+    if (!candidates.length) break
+    const nonDelete = candidates.find((x) => x.fix.duplicateOf == null)
+    if (nonDelete) {
+      executeFix(nonDelete.issue, nonDelete.fix)
+      continue
+    }
+    const bottomMost = candidates.reduce((best, cur) => (cur.issue.row > best.issue.row ? cur : best))
+    executeFix(bottomMost.issue, bottomMost.fix)
+  }
 }
 
 const countBy = (type, sev) => store.issues.filter((i) => i.type === type && i.severity === sev).length
@@ -159,8 +201,18 @@ const filterOptions = computed(() => [
         <CheckCircle2 v-if="store.ready" class="h-5 w-5 text-primary-700" />
         {{ tr('รายการที่พบ', 'Issues Found') }}
       </h2>
-      <div class="flex gap-1 text-sm">
-        <button v-for="f in filterOptions" :key="f[0]" class="rounded-lg px-3 py-1.5" :class="filter === f[0] ? 'bg-primary-700 text-white' : 'bg-slate-100 hover:bg-slate-200'" @click="filter = f[0]">{{ f[1] }}</button>
+      <div class="flex flex-wrap items-center gap-2 text-sm">
+        <button
+          v-if="fixableShown.length > 1"
+          type="button"
+          class="btn !min-h-9 !px-3 !py-1.5 text-xs"
+          @click="applyAllCorrections"
+        >
+          <Sparkles class="size-3.5" /> {{ tr(`ให้ระบบแก้ทั้งหมด (${fixableShown.length})`, `Auto-Fix All (${fixableShown.length})`) }}
+        </button>
+        <div class="flex gap-1">
+          <button v-for="f in filterOptions" :key="f[0]" class="rounded-lg px-3 py-1.5" :class="filter === f[0] ? 'bg-primary-700 text-white' : 'bg-slate-100 hover:bg-slate-200'" @click="filter = f[0]">{{ f[1] }}</button>
+        </div>
       </div>
     </div>
     <p v-if="!shownIssues.length" class="mt-2 text-primary-700">{{ store.summary.filesReady ? tr('ไม่พบรายการในหมวดนี้', 'No issues in this category') : tr('ยังไม่มีข้อมูล ไปที่หน้านำเข้าข้อมูลก่อน', 'No data yet. Upload files first.') }}</p>
