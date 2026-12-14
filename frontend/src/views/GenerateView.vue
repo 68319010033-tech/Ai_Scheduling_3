@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
-import { Cpu, CheckCircle2, Clock, AlertTriangle } from 'lucide-vue-next'
+import { Cpu, CheckCircle2, Clock, AlertTriangle, Dices, RotateCcw } from 'lucide-vue-next'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
 import CustomConstraintsEditor from '../components/CustomConstraintsEditor.vue'
 import { useDataset } from '../stores/dataset'
@@ -31,13 +31,61 @@ const importIssues = ref([])
 const submittedFiles = ref([])
 const submitted = ref([])
 const submittedConstraintsSig = ref('')
+const SEED_MIN = 0
+const SEED_MAX = 2147483647
+const seedMode = ref('fixed') // 'fixed' | 'random'
+const seedInput = ref('1')
+const submittedSeedSig = ref('')
 const cancelling = ref(false)
-const seed = 1
 let poll, tick, controller, lastRequest, importedDataset
 const busy = computed(() => ['importing', 'submitting', 'queued', 'running', 'loadingResult'].includes(status.value))
+
+const parsedSeed = computed(() => {
+  if (seedMode.value === 'random') {
+    return { valid: true, value: 'random', error: '' }
+  }
+  const raw = String(seedInput.value ?? '').trim()
+  if (raw === '') {
+    return { valid: true, value: 1, error: '' }
+  }
+  if (!/^-?\d+$/.test(raw)) {
+    return {
+      valid: false,
+      value: null,
+      error: tr('ค่า Seed ต้องเป็นจำนวนเต็มตั้งแต่ 0 ถึง 2,147,483,647', 'Seed must be an integer between 0 and 2,147,483,647'),
+    }
+  }
+  const num = Number(raw)
+  if (!Number.isSafeInteger(num) || num < SEED_MIN || num > SEED_MAX) {
+    return {
+      valid: false,
+      value: null,
+      error: tr('ค่า Seed ต้องอยู่ระหว่าง 0 ถึง 2,147,483,647', 'Seed must be between 0 and 2,147,483,647'),
+    }
+  }
+  return { valid: true, value: num, error: '' }
+})
+
+function rollSeed() {
+  seedMode.value = 'fixed'
+  const buf = new Uint32Array(1)
+  crypto.getRandomValues(buf)
+  seedInput.value = String((buf[0] % 999999) + 1)
+}
+
+function resetSeed() {
+  seedMode.value = 'fixed'
+  seedInput.value = '1'
+}
+
 const activeConstraints = computed(() => store.customConstraints.filter((c) => c && c.enabled !== false))
 const currentConstraintsSig = computed(() => JSON.stringify(activeConstraints.value.map((c) => ({ type: c.type, params: c.params, label: c.label }))))
-const changedRules = computed(() => submitted.value.join() !== chosen.value.join() || submittedConstraintsSig.value !== currentConstraintsSig.value)
+const currentSeedSig = computed(() => `${seedMode.value}:${seedMode.value === 'random' ? 'random' : parsedSeed.value.value}`)
+const changedRules = computed(() =>
+  submitted.value.join() !== chosen.value.join()
+  || submittedConstraintsSig.value !== currentConstraintsSig.value
+  || (seedMode.value === 'fixed' && submittedSeedSig.value !== currentSeedSig.value)
+)
 const queueSeconds = computed(() => queuedAt.value == null ? null : Math.max(0, Math.floor(((startedAt.value ?? clock.value) - queuedAt.value) / 1000)))
 const runningSeconds = computed(() => startedAt.value == null ? null : Math.max(0, Math.floor((clock.value - startedAt.value) / 1000)))
 
@@ -52,7 +100,7 @@ function stop() { clearTimeout(poll); clearInterval(tick) }
 onBeforeUnmount(() => { stop(); controller?.abort() })
 
 async function start() {
-  if (!store.ready || busy.value) return
+  if (!store.ready || busy.value || !parsedSeed.value.valid) return
   error.value = ''; scheduleId.value = ''; status.value = 'importing'; elapsed.value = 0
   jobId.value = ''
   solver.value = null
@@ -62,6 +110,9 @@ async function start() {
   importIssues.value = []
   submitted.value = [...chosen.value]
   submittedConstraintsSig.value = currentConstraintsSig.value
+  submittedSeedSig.value = currentSeedSig.value
+  const reqSeedMode = seedMode.value
+  const reqSeed = parsedSeed.value.value
   const constraintsToSend = store.customConstraints.map((c) => ({
     ...(c.id && !String(c.id).startsWith('local_') ? { id: c.id } : {}),
     type: c.type,
@@ -101,10 +152,11 @@ async function start() {
       datasetVersion,
       rules: submitted.value,
       customConstraints: constraintsToSend,
-      seed,
+      seed: reqSeed,
+      seedMode: reqSeedMode,
     })
     status.value = 'submitting'
-    if (lastRequest?.body !== body) lastRequest = { body, key: crypto.randomUUID() }
+    if (reqSeedMode === 'random' || lastRequest?.body !== body) lastRequest = { body, key: crypto.randomUUID() }
     const data = await readJson('/api/solve-jobs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Idempotency-Key': lastRequest.key },
@@ -252,8 +304,70 @@ const statusLabel = computed(() => ({
         </li>
       </ul>
     </details>
+    <div class="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <label for="solver-seed-input" class="text-sm font-bold">{{ tr('ค่า Seed ของ AI', 'AI Solver Seed') }}</label>
+        <div class="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-semibold" role="group" :aria-label="tr('โหมดค่า Seed', 'Seed mode')">
+          <button
+            type="button"
+            class="rounded-md px-2.5 py-1 transition-colors"
+            :class="seedMode === 'fixed' ? 'bg-primary-700 text-white' : 'text-slate-600 hover:bg-slate-100'"
+            :aria-pressed="seedMode === 'fixed'"
+            :disabled="busy"
+            @click="seedMode = 'fixed'"
+          >
+            {{ tr('กำหนดเอง', 'Fixed') }}
+          </button>
+          <button
+            type="button"
+            class="rounded-md px-2.5 py-1 transition-colors"
+            :class="seedMode === 'random' ? 'bg-primary-700 text-white' : 'text-slate-600 hover:bg-slate-100'"
+            :aria-pressed="seedMode === 'random'"
+            :disabled="busy"
+            @click="seedMode = 'random'"
+          >
+            {{ tr('สุ่มทุกครั้ง', 'Random') }}
+          </button>
+        </div>
+      </div>
+
+      <div v-if="seedMode === 'fixed'" class="mt-2.5 flex flex-wrap items-center gap-2">
+        <input
+          id="solver-seed-input"
+          v-model="seedInput"
+          type="text"
+          inputmode="numeric"
+          placeholder="1"
+          class="min-w-28 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-sm"
+          :class="{ '!border-red-500': !parsedSeed.valid }"
+          :disabled="busy"
+        />
+        <button type="button" class="btn-ghost !min-h-9 !px-3 !py-1.5 text-xs" :disabled="busy" @click="rollSeed">
+          <Dices class="size-3.5" /> {{ tr('สุ่มเลข', 'Roll') }}
+        </button>
+        <button
+          v-if="String(seedInput).trim() !== '1'"
+          type="button"
+          class="btn-ghost !min-h-9 !px-2.5 !py-1.5 text-xs"
+          :disabled="busy"
+          :title="tr('รีเซ็ตเป็นค่าเริ่มต้น (1)', 'Reset to default (1)')"
+          @click="resetSeed"
+        >
+          <RotateCcw class="size-3.5" /> 1
+        </button>
+      </div>
+      <p v-else class="mt-2 text-xs text-slate-600">
+        {{ tr('ระบบจะสุ่มค่า Seed ใหม่ให้ทุกครั้งที่กดเริ่มจัดตาราง เพื่อสร้างรูปแบบตารางทางเลือกที่ผ่านทุกเงื่อนไข', 'A new random seed will be rolled on each run to generate alternative valid timetables.') }}
+      </p>
+
+      <p v-if="!parsedSeed.valid" role="alert" class="mt-1.5 text-xs font-medium text-red-700">{{ parsedSeed.error }}</p>
+      <p v-else-if="seedMode === 'fixed'" class="mt-1.5 text-xs text-slate-500">
+        {{ tr('ใช้ Seed เดิมจะได้ตารางเหมือนเดิมทุกครั้ง · เปลี่ยนเลข (0–2,147,483,647) เพื่อลองรูปแบบตารางอื่น', 'Same seed reproduces the exact same timetable · change (0–2,147,483,647) for alternative layouts.') }}
+      </p>
+    </div>
+
     <div class="mt-4 flex flex-wrap items-center gap-3">
-      <button class="btn" :disabled="!store.ready || busy || cancelling" @click="start">{{ status === 'failed' ? tr('ลองใหม่', 'Retry') : tr('เริ่มจัดตาราง', 'Start Scheduling') }}</button>
+      <button class="btn" :disabled="!store.ready || !parsedSeed.valid || busy || cancelling" @click="start">{{ status === 'failed' ? tr('ลองใหม่', 'Retry') : tr('เริ่มจัดตาราง', 'Start Scheduling') }}</button>
       <button v-if="jobId && ['queued', 'running'].includes(status)" class="btn-ghost" :disabled="cancelling" @click="cancel">{{ tr('ยกเลิก', 'Cancel') }}</button>
     </div>
     <p v-if="!store.ready" class="mt-2 text-sm text-amber-700">{{ tr('ต้องนำเข้าครบ 7 ไฟล์และไม่มีข้อผิดพลาดก่อน', 'Upload all 7 files with zero errors first.') }} <RouterLink to="/validate" class="underline">{{ tr('ตรวจสอบข้อมูล', 'Validate Data') }}</RouterLink></p>
@@ -270,7 +384,7 @@ const statusLabel = computed(() => ({
     <p v-if="status !== 'idle'" class="mt-1 text-sm text-slate-600">
       {{ tr('เงื่อนไขที่ส่ง', 'Rules:') }} {{ submitted.length ? submitted.join(', ') : tr('ไม่มี (เฉพาะ H1–H8)', 'None (H1–H8 only)') }}
       <span v-if="solver?.customConstraints?.filter(c => c.enabled !== false).length"> · {{ tr(`เงื่อนไขเพิ่มเติม ${solver.customConstraints.filter(c => c.enabled !== false).length} ข้อ`, `${solver.customConstraints.filter(c => c.enabled !== false).length} custom`) }}</span>
-      · Seed {{ solver?.seed ?? seed }}
+      · Seed <strong class="font-mono">{{ solver?.seed ?? (seedMode === 'random' ? tr('สุ่ม', 'random') : parsedSeed.value) }}</strong><span v-if="solver?.seedMode === 'random'"> ({{ tr('สุ่ม', 'random') }})</span>
     </p>
     <p v-if="scheduleId && changedRules" class="mt-2 text-sm text-amber-700">{{ tr('ตารางนี้ใช้เงื่อนไขชุดก่อนหน้า กดเริ่มจัดตารางเพื่อใช้ชุดที่เลือกใหม่', 'The displayed schedule used earlier rules. Run again to apply your updated selection.') }}</p>
     <RouterLink v-if="status === 'succeeded'" :to="{ path: '/timetable', query: { scheduleId } }" class="btn mt-3">{{ tr('ดูตารางเรียน', 'Open Timetable') }}</RouterLink>
