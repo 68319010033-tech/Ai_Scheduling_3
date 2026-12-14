@@ -60,6 +60,8 @@ export async function fetchSchedule(id, options) {
     rows,
     events: Array.isArray(data.events) ? data.events : [],
     name: data.name,
+    seed: Number.isInteger(Number(data.seed)) ? Number(data.seed) : null,
+    seedMode: data.seedMode || 'fixed',
     canUndo: Boolean(data.canUndo),
     undoDepth: Number.isFinite(Number(data.undoDepth)) ? Number(data.undoDepth) : 0,
     notices: Array.isArray(data.notices) ? data.notices : [],

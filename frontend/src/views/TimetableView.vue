@@ -114,6 +114,8 @@ const currentTeacherAdvisedGroups = computed(() => {
 const activeCustomConstraints = computed(() =>
   (scheduleResult.value?.customConstraints ?? []).filter((c) => c && c.enabled !== false)
 )
+const scheduleSeed = computed(() => scheduleResult.value?.seed)
+const scheduleSeedMode = computed(() => scheduleResult.value?.seedMode || 'fixed')
 const selectedRows = computed(() => rows.value.filter((row) => row[KEY[mode.value]] === selected.value))
 
 const filters = ref([])
@@ -810,7 +812,7 @@ onBeforeUnmount(() => destinationsController?.abort())
         <option v-for="o in options" :key="o" :value="o">{{ o }} · {{ nameOf[mode][o] ?? '' }}</option>
       </select>
     </div>
-    <div v-if="currentGroupAdvisor || currentTeacherAdvisedGroups.length" class="mt-3 flex flex-wrap items-center gap-2 text-sm">
+    <div v-if="currentGroupAdvisor || currentTeacherAdvisedGroups.length || scheduleSeed != null" class="mt-3 flex flex-wrap items-center gap-2 text-sm">
       <span v-if="currentGroupAdvisor" class="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1 font-medium text-primary-900">
         <UserCheck class="size-4 shrink-0 text-primary-700" aria-hidden="true" />
         {{ tr('ครูที่ปรึกษา:', 'Advisor:') }} {{ currentGroupAdvisor.label }}
@@ -818,6 +820,9 @@ onBeforeUnmount(() => destinationsController?.abort())
       <span v-if="currentTeacherAdvisedGroups.length" class="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1 font-medium text-primary-900">
         <UserCheck class="size-4 shrink-0 text-primary-700" aria-hidden="true" />
         {{ tr('ที่ปรึกษากลุ่มเรียน:', 'Advisor for:') }} {{ currentTeacherAdvisedGroups.join(', ') }}
+      </span>
+      <span v-if="scheduleSeed != null" class="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-xs font-semibold text-slate-600">
+        Seed: {{ scheduleSeed }}<span v-if="scheduleSeedMode === 'random'"> ({{ tr('สุ่ม', 'random') }})</span>
       </span>
       <button v-if="advisorFilter" type="button" class="text-xs font-semibold text-primary-700 underline" @click="advisorFilter = ''">
         {{ tr('ล้างตัวกรองครูที่ปรึกษา', 'Clear advisor filter') }}
