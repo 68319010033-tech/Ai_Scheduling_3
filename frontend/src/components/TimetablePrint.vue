@@ -3,10 +3,13 @@ import { computed, nextTick, ref } from 'vue'
 import { Download } from 'lucide-vue-next'
 import { downloadBlob } from '../lib/csv'
 import { renderElementsToPdf } from '../lib/exportPdf'
+import { downloadWorkbook } from '../lib/exportWorkbook'
 import { buildFormalSheetData } from '../lib/formalSheet'
 import { tr } from '../lib/preferences'
 
 const props = defineProps({
+  format: { type: String, default: 'pdf' }, // 'pdf' | 'excel' | 'word'
+  rows: { type: Array, default: () => [] },
   sections: Array,
   slots: Array,
   subjects: Array,
@@ -17,6 +20,26 @@ const props = defineProps({
   defaultAdvisorId: { type: String, default: '' },
   activeKey: String,
   disabled: Boolean,
+})
+const isPdf = computed(() => props.format === 'pdf')
+const isExcel = computed(() => props.format === 'excel')
+const isWord = computed(() => props.format === 'word')
+const titleId = computed(() => `export-modal-title-${props.format}`)
+const layoutId = computed(() => `export-modal-layout-${props.format}`)
+const formatLabel = computed(() => (isExcel.value ? 'Excel' : isWord.value ? 'Word' : 'PDF'))
+const fileExt = computed(() => (isExcel.value ? 'xlsx' : isWord.value ? 'docx' : 'pdf'))
+const triggerLabel = computed(() => tr(`ดาวน์โหลด ${formatLabel.value}`, `Download ${formatLabel.value}`))
+const modalTitle = computed(() => tr(`เลือกตารางสำหรับ ${formatLabel.value}`, `Select Timetables for ${formatLabel.value}`))
+const unitLabel = computed(() =>
+  isPdf.value
+    ? tr(`${pages.value} หน้า A4`, `${pages.value} A4 page(s)`)
+    : isExcel.value
+      ? tr(`${pages.value} ชีต`, `${pages.value} sheet(s)`)
+      : tr(`${pages.value} หน้า`, `${pages.value} page(s)`)
+)
+const footerHint = computed(() => {
+  const filename = `timetable.${fileExt.value}`
+  return tr(`ดาวน์โหลดไฟล์ ${filename} ลงเครื่องโดยตรง`, `Downloads ${filename} directly to your device`)
 })
 const dialog = ref(null)
 const stage = ref(null)
@@ -80,13 +103,28 @@ function toggleSection(entries, enabled) {
   checked.value = enabled ? [...new Set([...checked.value, ...keys])] : checked.value.filter((key) => !keys.has(key))
 }
 
-async function exportPdf() {
+async function runExport() {
   if (!chosen.value.length || busy.value) return
   busy.value = true
   error.value = ''
   progress.value = { current: 0, total: chosen.value.length }
-  rendering.value = true
+  const suffix = advisorFilter.value ? `-${advisorFilter.value}` : ''
+  const filename = `timetable${suffix}.${fileExt.value}`
   try {
+    if (isExcel.value) {
+      const safeTables = JSON.parse(JSON.stringify(effectiveTables.value))
+      await downloadWorkbook(props.rows, safeTables, { entries: chosen.value, filename })
+      if (dialog.value?.open) dialog.value.close()
+      return
+    }
+    if (isWord.value) {
+      const { createWord } = await import('../lib/exportWord')
+      const blob = await createWord(props.rows, effectiveTables.value, { entries: chosen.value })
+      downloadBlob(filename, blob)
+      if (dialog.value?.open) dialog.value.close()
+      return
+    }
+    rendering.value = true
     await nextTick()
     const articles = [...(stage.value?.querySelectorAll('article') ?? [])]
     if (!articles.length) throw new Error(tr('ไม่พบข้อมูลตารางสำหรับสร้าง PDF', 'No timetable pages found to export'))
@@ -94,11 +132,10 @@ async function exportPdf() {
       layout: layout.value,
       onProgress: (current, total) => { progress.value = { current, total } },
     })
-    const filename = advisorFilter.value ? `timetable-${advisorFilter.value}.pdf` : 'timetable.pdf'
     downloadBlob(filename, blob)
     if (dialog.value?.open) dialog.value.close()
   } catch (cause) {
-    error.value = `${tr('สร้างไฟล์ PDF ไม่สำเร็จ', 'Failed to generate PDF')} · ${cause.message}`
+    error.value = `${tr(`สร้างไฟล์ ${formatLabel.value} ไม่สำเร็จ`, `Failed to generate ${formatLabel.value}`)} · ${cause.message}`
   } finally {
     rendering.value = false
     busy.value = false
@@ -108,18 +145,20 @@ async function exportPdf() {
 </script>
 
 <template>
-  <button type="button" class="btn-ghost" :disabled="disabled" @click="open"><Download class="size-4" /> {{ tr('ดาวน์โหลด PDF', 'Download PDF') }}</button>
-  <dialog ref="dialog" aria-labelledby="pdf-title" class="m-auto open:flex open:flex-col h-[min(40rem,92dvh)] w-[min(42rem,calc(100%-2rem))] overflow-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-800 shadow-xl backdrop:bg-slate-900/40" @cancel="(e) => { if (busy) e.preventDefault() }">
+  <button type="button" class="btn-ghost" :disabled="disabled" @click="open"><Download class="size-4" /> {{ triggerLabel }}</button>
+  <dialog ref="dialog" :aria-labelledby="titleId" class="m-auto open:flex open:flex-col h-[min(40rem,92dvh)] w-[min(42rem,calc(100%-2rem))] overflow-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-800 shadow-xl backdrop:bg-slate-900/40" @cancel="(e) => { if (busy) e.preventDefault() }">
     <form method="dialog" class="flex items-start justify-between gap-4">
-      <h2 id="pdf-title" class="text-xl font-semibold">{{ tr('เลือกตารางสำหรับ PDF', 'Select Timetables for PDF') }}</h2>
+      <h2 :id="titleId" class="text-xl font-semibold">{{ modalTitle }}</h2>
       <button class="btn-ghost !px-3 !py-1" :disabled="busy">{{ tr('ปิด', 'Close') }}</button>
     </form>
-    <label class="mt-4 block text-sm font-semibold" for="pdf-layout">{{ tr('รูปแบบกระดาษ A4', 'A4 Page Layout') }}</label>
-    <select id="pdf-layout" v-model="layout" class="mt-1 max-w-full rounded-lg border border-slate-300 px-3 py-2" :disabled="busy">
-      <option value="landscape">{{ tr('แนวนอน · 1 ตารางต่อหน้า', 'Landscape · 1 timetable per page') }}</option>
-      <option value="portrait">{{ tr('แนวตั้ง · 1 ตารางต่อหน้า', 'Portrait · 1 timetable per page') }}</option>
-    </select>
-    <div class="mt-5 flex gap-1 rounded-xl bg-slate-100 p-1" role="group" :aria-label="tr('ประเภทตาราง', 'Timetable category')">
+    <template v-if="isPdf">
+      <label class="mt-4 block text-sm font-semibold" :for="layoutId">{{ tr('รูปแบบกระดาษ A4', 'A4 Page Layout') }}</label>
+      <select :id="layoutId" v-model="layout" class="mt-1 max-w-full rounded-lg border border-slate-300 px-3 py-2" :disabled="busy">
+        <option value="landscape">{{ tr('แนวนอน · 1 ตารางต่อหน้า', 'Landscape · 1 timetable per page') }}</option>
+        <option value="portrait">{{ tr('แนวตั้ง · 1 ตารางต่อหน้า', 'Portrait · 1 timetable per page') }}</option>
+      </select>
+    </template>
+    <div class="flex gap-1 rounded-xl bg-slate-100 p-1" :class="isPdf ? 'mt-5' : 'mt-4'" role="group" :aria-label="tr('ประเภทตาราง', 'Timetable category')">
       <button v-for="section in sections" :key="section.mode" type="button" class="flex-1 rounded-lg px-2 py-2 font-semibold" :class="category === section.mode ? 'bg-primary-700 text-white' : 'text-slate-700'" :aria-pressed="category === section.mode" :disabled="busy" @click="category = section.mode; search = ''">
         {{ section.label }} ({{ section.entries.filter(entry => checked.includes(entry.key)).length }})
       </button>
@@ -155,21 +194,23 @@ async function exportPdf() {
     </div>
     <footer class="mt-3 flex flex-wrap items-center justify-between gap-2">
       <div aria-live="polite">
-        <strong>{{ tr(`เลือก ${chosen.length} ตาราง`, `${chosen.length} selected`) }}</strong> · {{ tr(`${pages} หน้า A4`, `${pages} A4 page(s)`) }}
-        <p class="text-sm text-slate-600">{{ tr('ดาวน์โหลดไฟล์ timetable.pdf ลงเครื่องโดยตรง', 'Downloads timetable.pdf directly to your device') }}</p>
+        <strong>{{ tr(`เลือก ${chosen.length} ตาราง`, `${chosen.length} selected`) }}</strong> · {{ unitLabel }}
+        <p class="text-sm text-slate-600">{{ footerHint }}</p>
       </div>
-      <button type="button" class="btn" :disabled="!chosen.length || busy" @click="exportPdf">
+      <button type="button" class="btn" :disabled="!chosen.length || busy" @click="runExport">
         <Download class="size-4" />
         {{ busy
-          ? tr(`กำลังสร้าง PDF (${progress.current}/${progress.total})…`, `Generating PDF (${progress.current}/${progress.total})…`)
-          : tr('ดาวน์โหลด PDF', 'Download PDF') }}
+          ? (isPdf
+            ? tr(`กำลังสร้าง PDF (${progress.current}/${progress.total})…`, `Generating PDF (${progress.current}/${progress.total})…`)
+            : tr(`กำลังสร้าง ${formatLabel}…`, `Generating ${formatLabel}…`))
+          : triggerLabel }}
       </button>
     </footer>
     <ActionModal v-if="error" error @close="error = ''">{{ error }}</ActionModal>
   </dialog>
 
   <!-- พื้นที่เรนเดอร์หน้า PDF นอกจอ รูปแบบตารางเรียนทางการ (ไม่มีโลโก้ และพื้นขาวเสมอแม้เปิด Dark Mode) -->
-  <Teleport to="body">
+  <Teleport v-if="isPdf" to="body">
     <div v-if="rendering" ref="stage" class="pdf-render-stage" :class="`pdf-stage-${layout}`" aria-hidden="true">
       <article v-for="page in sheetPages" :key="page.key" class="pdf-page">
         <div class="pdf-formal-top">

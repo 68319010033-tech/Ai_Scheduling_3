@@ -4,7 +4,6 @@ import { buildFormalSheetData } from './formalSheet.js'
 import { groupAdvisorInfo } from './timetableSections.js'
 
 const THIN = { style: 'thin', color: { argb: 'FF000000' } }
-const DOUBLE = { style: 'double', color: { argb: 'FF000000' } }
 const WHITE_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } }
 
 /**
@@ -148,22 +147,38 @@ function buildColumnPlan(periodCount) {
   }
 }
 
-export async function createWorkbook(rows, tables, options = {}) {
-  const { default: ExcelJS } = await import('exceljs')
-  const workbook = new ExcelJS.Workbook()
-  const sheetNames = new Set()
-  const filterAdvisorId = String(options.advisorId ?? '').trim()
+function resolveTargetEntries(rows, tables, options = {}) {
+  if (Array.isArray(options.entries) && options.entries.length) {
+    return options.entries.map((entry) => ({
+      mode: entry.mode || 'group',
+      id: String(entry.id || entry.key?.split(':').slice(1).join(':') || '').trim(),
+      rows: Array.isArray(entry.rows) ? entry.rows : rows,
+    })).filter((entry) => entry.id)
+  }
 
+  const filterAdvisorId = String(options.advisorId ?? '').trim()
+  const out = []
   for (const group of tables.student_group ?? []) {
     const lessons = rows.filter((row) => String(row.group_id) === String(group.group_id))
     if (!lessons.length) continue
     const advInfo = groupAdvisorInfo(tables, group.group_id, lessons)
     if (filterAdvisorId && advInfo?.advisorId !== filterAdvisorId) continue
+    out.push({ mode: 'group', id: String(group.group_id), rows: lessons })
+  }
+  return out
+}
 
-    const data = buildFormalSheetData({ rows, tables, mode: 'group', id: group.group_id })
+export async function createWorkbook(rows, tables, options = {}) {
+  const { default: ExcelJS } = await import('exceljs')
+  const workbook = new ExcelJS.Workbook()
+  const sheetNames = new Set()
+  const targets = resolveTargetEntries(rows, tables, options)
+
+  for (const target of targets) {
+    const data = buildFormalSheetData({ rows: target.rows, tables, mode: target.mode, id: target.id })
     const plan = buildColumnPlan(data.periods.length)
 
-    const base = String(group.group_id).replace(/[\\/*?:\[\]]/g, '_').replace(/^'+|'+$/g, '') || 'กลุ่ม'
+    const base = String(target.id).replace(/[\\/*?:\[\]]/g, '_').replace(/^'+|'+$/g, '') || 'ตาราง'
     let name = base.slice(0, 31)
     for (let suffix = 2; sheetNames.has(name.toLowerCase()) || /^history$/i.test(name); suffix++) {
       const label = `-${suffix}`
@@ -288,11 +303,15 @@ export async function createWorkbook(rows, tables, options = {}) {
       sheet.getRow(rowNum).height = Math.max(22, maxLines * 18 + 6)
     }
 
-    // เส้นคั่นคู่ระหว่างส่วนหัวกับตารางเรียนรายสัปดาห์
-    setOuterBorder(sheet, topRows, 1, topRows, plan.totalCols, { top: null, left: null, right: null, bottom: DOUBLE })
+    // เว้น 1 แถวว่างระหว่างตารางสรุปรายวิชาด้านบน กับตารางเรียนรายสัปดาห์ด้านล่าง
+    const spacerRow = topRows + 1
+    sheet.getRow(spacerRow).height = 14
+    for (let c = 1; c <= plan.totalCols; c++) {
+      sheet.getCell(spacerRow, c).fill = WHITE_FILL
+    }
 
     // แถวหัวตารางเรียน: วัน/คาบ/เวลา + หมายเลขคาบและช่วงเวลา
-    const gridHeaderRow = topRows + 1
+    const gridHeaderRow = spacerRow + 1
     sheet.getRow(gridHeaderRow).height = 36
     setBox(sheet, gridHeaderRow, plan.dayRange.start, gridHeaderRow, plan.dayRange.end, 'วัน/คาบ/เวลา', {
       font: { name: 'Sarabun', size: 11, bold: true },
