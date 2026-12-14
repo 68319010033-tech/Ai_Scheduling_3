@@ -6,15 +6,29 @@ import { downloadBlob } from '../lib/csv'
 import { renderElementsToPdf } from '../lib/exportPdf'
 import { tr } from '../lib/preferences'
 
-const props = defineProps({ sections: Array, slots: Array, subjects: Array, names: Object, teachers: Object, activeKey: String, disabled: Boolean })
+const props = defineProps({
+  sections: Array,
+  slots: Array,
+  subjects: Array,
+  names: Object,
+  teachers: Object,
+  advisors: { type: Array, default: () => [] },
+  defaultAdvisorId: { type: String, default: '' },
+  activeKey: String,
+  disabled: Boolean,
+})
 const dialog = ref(null)
 const stage = ref(null)
 const category = ref('group')
 const search = ref('')
+const advisorFilter = ref('')
 const visibleEntries = computed(() => {
   const section = props.sections.find((item) => item.mode === category.value)
   const term = search.value.trim().toLowerCase()
-  return section?.entries.filter((entry) => entry.title.toLowerCase().includes(term)) ?? []
+  return (section?.entries ?? []).filter((entry) => {
+    if (category.value === 'group' && advisorFilter.value && entry.advisorId !== advisorFilter.value) return false
+    return `${entry.title} ${entry.advisorLabel ?? ''}`.toLowerCase().includes(term)
+  })
 })
 const checked = ref([])
 const layout = ref('landscape')
@@ -31,7 +45,11 @@ const subjectMap = computed(() => new Map(props.subjects.map((subject) => [subje
 function open() {
   category.value = props.activeKey?.split(':')[0] || 'group'
   search.value = ''
-  checked.value = props.activeKey ? [props.activeKey] : props.sections.find((section) => section.mode === 'group')?.entries.filter((entry) => entry.rows.length).map((entry) => entry.key) ?? []
+  advisorFilter.value = props.defaultAdvisorId || ''
+  const groupEntries = props.sections.find((section) => section.mode === 'group')?.entries.filter((entry) =>
+    entry.rows.length && (!advisorFilter.value || entry.advisorId === advisorFilter.value)
+  ) ?? []
+  checked.value = props.activeKey ? [props.activeKey] : groupEntries.map((entry) => entry.key)
   error.value = ''
   if (dialog.value && !dialog.value.open) dialog.value.showModal()
 }
@@ -90,15 +108,32 @@ async function exportPdf() {
         {{ section.label }} ({{ section.entries.filter(entry => checked.includes(entry.key)).length }})
       </button>
     </div>
-    <input v-model="search" type="search" :aria-label="tr('ค้นหาตารางในหมวดนี้', 'Search timetables in this category')" :placeholder="tr('ค้นหาจากชื่อหรือรหัส', 'Search by name or ID')" class="mt-3 w-full rounded-lg border border-slate-300 px-3 py-2" :disabled="busy" />
+    <div class="mt-3 flex flex-wrap gap-2">
+      <select
+        v-if="category === 'group' && advisors.length"
+        v-model="advisorFilter"
+        class="max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+        :aria-label="tr('กรองตามครูที่ปรึกษา', 'Filter by advisor')"
+        :disabled="busy"
+      >
+        <option value="">{{ tr('ครูที่ปรึกษาทั้งหมด', 'All advisors') }}</option>
+        <option v-for="adv in advisors" :key="adv.advisor_id" :value="adv.advisor_id">
+          {{ adv.label }} ({{ adv.group_ids.length }})
+        </option>
+      </select>
+      <input v-model="search" type="search" :aria-label="tr('ค้นหาตารางในหมวดนี้', 'Search timetables in this category')" :placeholder="tr('ค้นหาจากชื่อหรือรหัส', 'Search by name or ID')" class="min-w-40 flex-1 rounded-lg border border-slate-300 px-3 py-2" :disabled="busy" />
+    </div>
     <div class="my-2 flex flex-wrap justify-between gap-2 text-sm">
       <button type="button" class="font-semibold text-primary-700 underline" :disabled="busy || !visibleEntries.length" @click="toggleSection(visibleEntries, true)">{{ tr('เลือกทั้งหมดที่แสดง', 'Select all shown') }}</button>
       <button type="button" class="text-slate-700 underline" :disabled="busy || !visibleEntries.length" @click="toggleSection(visibleEntries, false)">{{ tr('ล้างที่แสดง', 'Clear shown') }}</button>
     </div>
     <div class="min-h-16 flex-1 overflow-y-auto rounded-xl border border-slate-200">
-      <label v-for="entry in visibleEntries" :key="entry.key" class="flex cursor-pointer items-center gap-3 border-b border-slate-100 px-3 py-2.5 text-sm hover:bg-primary-50">
-        <input v-model="checked" type="checkbox" :value="entry.key" class="size-4 shrink-0 accent-emerald-700" :disabled="busy" />
-        {{ entry.title }}
+      <label v-for="entry in visibleEntries" :key="entry.key" class="flex cursor-pointer items-center justify-between gap-3 border-b border-slate-100 px-3 py-2.5 text-sm hover:bg-primary-50">
+        <span class="flex items-center gap-3">
+          <input v-model="checked" type="checkbox" :value="entry.key" class="size-4 shrink-0 accent-emerald-700" :disabled="busy" />
+          {{ entry.title }}
+        </span>
+        <span v-if="entry.mode === 'group' && entry.advisorLabel" class="text-xs text-slate-500">{{ entry.advisorLabel }}</span>
       </label>
       <p v-if="!visibleEntries.length" class="p-4 text-sm">{{ tr('ไม่พบตารางในหมวดนี้', 'No timetables match your search') }}</p>
     </div>
@@ -122,6 +157,9 @@ async function exportPdf() {
     <div v-if="rendering" ref="stage" class="pdf-render-stage" :class="`pdf-stage-${layout}`" aria-hidden="true">
       <article v-for="entry in chosen" :key="entry.key" class="pdf-page">
         <h1>{{ entry.label }} · {{ entry.title }}</h1>
+        <p v-if="entry.mode === 'group' && entry.advisorLabel" class="pdf-advisor">
+          {{ tr('ครูที่ปรึกษา:', 'Advisor:') }} {{ entry.advisorLabel }}
+        </p>
         <table class="pdf-summary">
           <thead>
             <tr>
@@ -166,10 +204,17 @@ async function exportPdf() {
 }
 .pdf-page h1 {
   text-align: center;
-  margin: 0 0 10px;
+  margin: 0 0 4px;
   color: #111 !important;
   font-size: 18px;
   font-weight: 700;
+}
+.pdf-advisor {
+  text-align: center;
+  margin: 0 0 10px;
+  color: #111 !important;
+  font-size: 12px;
+  font-weight: 600;
 }
 .pdf-summary {
   border-collapse: collapse;

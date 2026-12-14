@@ -51,10 +51,24 @@ function save() {
     if (result.valid === false) {
       throw new Error(tr('เซิร์ฟเวอร์พบข้อผิดพลาดในข้อมูล กรุณาตรวจสอบก่อนบันทึก', 'Server found validation errors. Please review before saving.'))
     }
+    let version = result.version
+    let syncedConstraints = store.customConstraints
+    for (const c of store.customConstraints) {
+      const added = await postJson(`/api/datasets/${encodeURIComponent(result.datasetId)}/constraints`, {
+        type: c.type,
+        label: c.label,
+        enabled: c.enabled !== false,
+        params: c.params,
+        datasetVersion: version,
+      }, options)
+      version = added.version
+      syncedConstraints = added.customConstraints ?? syncedConstraints
+    }
     const saved = await postJson(`/api/datasets/${encodeURIComponent(result.datasetId)}/save`, { name: title }, options)
-    datasets.value = [saved, ...datasets.value.filter((item) => item.id !== saved.id)]
+    datasets.value = [{ ...saved, version }, ...datasets.value.filter((item) => item.id !== saved.id)]
     if (store.ready && original === JSON.stringify(datasetPayload(store.tables, title))) {
-      store.serverSource = { id: result.datasetId, version: result.version, ownerId: auth.user.id }
+      store.setCustomConstraints(syncedConstraints)
+      store.serverSource = { id: result.datasetId, version, ownerId: auth.user.id }
       selected.value = result.datasetId
     }
     name.value = ''
@@ -73,7 +87,7 @@ async function open() {
     const detail = await readJson(`/api/datasets/${encodeURIComponent(id)}`, options)
     const { tables, log } = normalizeDraft({ tables: detail.tables, log: detail.cleaningLog })
     if (options.signal.aborted) return
-    store.replaceDraft(tables, log)
+    store.replaceDraft(tables, log, Array.isArray(detail.customConstraints) ? detail.customConstraints : [])
     store.serverSource = { id, version: detail.version, ownerId: auth.user.id }
     name.value = ''
     notice.value = tr('เปิดชุดข้อมูลแล้ว', 'Dataset loaded')

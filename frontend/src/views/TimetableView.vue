@@ -2,9 +2,9 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeftRight, CalendarDays, Merge, Move, Split, Undo2, X } from 'lucide-vue-next'
+import { ArrowLeftRight, CalendarDays, Merge, Move, Split, Undo2, UserCheck, X } from 'lucide-vue-next'
 import TimetableGrid from '../components/TimetableGrid.vue'
-import { getModes, KEY, timetableNames } from '../lib/timetableSections'
+import { buildAdvisorList, getModes, groupAdvisorInfo, KEY, timetableNames } from '../lib/timetableSections'
 import { useDataset } from '../stores/dataset'
 import { downloadBlob } from '../lib/csv'
 import SavedSchedules from '../components/SavedSchedules.vue'
@@ -34,6 +34,7 @@ const router = useRouter()
 const store = useDataset()
 const mode = ref('group') // group | teacher | room
 const selected = ref('')
+const advisorFilter = ref('')
 const error = ref('')
 const query = ref('')
 const loading = ref(false)
@@ -96,6 +97,23 @@ const modesList = computed(() => {
   return getModes()
 })
 const nameOf = computed(() => timetableNames(tables.value))
+const advisorList = computed(() => buildAdvisorList(tables.value, rows.value))
+const activeAdvisorGroups = computed(() => {
+  if (!advisorFilter.value) return null
+  const found = advisorList.value.find((a) => a.advisor_id === advisorFilter.value)
+  return new Set(found?.group_ids ?? [])
+})
+const currentGroupAdvisor = computed(() =>
+  mode.value === 'group' && selected.value ? groupAdvisorInfo(tables.value, selected.value, rows.value) : null
+)
+const currentTeacherAdvisedGroups = computed(() => {
+  if (mode.value !== 'teacher' || !selected.value) return []
+  const adv = advisorList.value.find((a) => a.advisor_id === selected.value)
+  return (adv?.group_ids ?? []).map((gid) => [gid, nameOf.value.group[gid] ?? ''].filter(Boolean).join(' · '))
+})
+const activeCustomConstraints = computed(() =>
+  (scheduleResult.value?.customConstraints ?? []).filter((c) => c && c.enabled !== false)
+)
 const selectedRows = computed(() => rows.value.filter((row) => row[KEY[mode.value]] === selected.value))
 
 const filters = ref([])
@@ -105,7 +123,7 @@ const enabledRules = computed(() => {
     .filter((code) => rulesMap.value[code])
     .map((code) => [code, ruleTitle(code)])
 })
-watch(scheduleId, () => { filters.value = [] })
+watch(scheduleId, () => { filters.value = []; advisorFilter.value = '' })
 function rowMatchesRule(row, code) {
   const subject = entityMap.value.subject.get(String(row.subject_id))
   const room = entityMap.value.room.get(String(row.room_id))
@@ -127,9 +145,15 @@ const options = computed(() => {
   const names = nameOf.value[mode.value]
   const q = query.value.trim().toLocaleLowerCase('th')
   return [...new Set([...Object.keys(names), ...rows.value.map((r) => r[KEY[mode.value]])])]
-    .filter((id) => id && `${id} ${names[id] ?? ''}`.toLocaleLowerCase('th').includes(q)).sort()
+    .filter((id) => {
+      if (!id) return false
+      if (mode.value === 'group' && activeAdvisorGroups.value && !activeAdvisorGroups.value.has(id)) return false
+      const advLabel = mode.value === 'group' ? (groupAdvisorInfo(tables.value, id, rows.value)?.label ?? '') : ''
+      return `${id} ${names[id] ?? ''} ${advLabel}`.toLocaleLowerCase('th').includes(q)
+    })
+    .sort()
 })
-watch(mode, () => { query.value = ''; clearSelection() })
+watch(mode, () => { query.value = ''; if (mode.value !== 'group') advisorFilter.value = ''; clearSelection() })
 watch(selected, () => { clearSelection() })
 watch([options, mode], () => { if (!options.value.includes(selected.value)) selected.value = options.value[0] ?? '' }, { immediate: true })
 
@@ -546,6 +570,7 @@ const detailInfo = computed(() => {
     credit: subject?.credit,
     groupId: lesson.group_id,
     groupName: group?.group_name ?? '',
+    advisorLabel: groupAdvisorInfo(tables.value, lesson.group_id, rows.value)?.label ?? '',
     studentCount: group?.student_count,
     teacherId: lesson.teacher_id,
     teacherName: teacher?.teacher_name ?? '',
@@ -768,11 +793,35 @@ onBeforeUnmount(() => destinationsController?.abort())
     </div>
     <div class="flex flex-wrap gap-2">
       <button v-for="[key, label] in modesList" :key="key" class="rounded-lg px-4 py-2" :aria-pressed="mode === key" :class="mode === key ? 'bg-primary-700 text-white' : 'bg-white hover:bg-slate-100'" @click="mode = key">{{ label }}</button>
+      <select
+        v-if="mode === 'group' && advisorList.length"
+        v-model="advisorFilter"
+        class="max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+        :aria-label="tr('กรองตามครูที่ปรึกษา', 'Filter by advisor')"
+      >
+        <option value="">{{ tr('ครูที่ปรึกษาทั้งหมด', 'All advisors') }}</option>
+        <option v-for="adv in advisorList" :key="adv.advisor_id" :value="adv.advisor_id">
+          {{ adv.label }} ({{ adv.group_ids.length }} {{ tr('กลุ่ม', 'groups') }})
+        </option>
+      </select>
       <input v-model="query" type="search" :placeholder="tr('ค้นหาจากรหัสหรือชื่อ', 'Search by ID or name')" :aria-label="tr('ค้นหาจากรหัสหรือชื่อ', 'Search by ID or name')" class="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2" />
       <select v-model="selected" :disabled="!options.length" class="max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2" :aria-label="tr('เลือกรายการ', 'Select entity')">
         <option v-if="!options.length" value="">{{ tr('ไม่พบรายการ', 'No matches') }}</option>
         <option v-for="o in options" :key="o" :value="o">{{ o }} · {{ nameOf[mode][o] ?? '' }}</option>
       </select>
+    </div>
+    <div v-if="currentGroupAdvisor || currentTeacherAdvisedGroups.length" class="mt-3 flex flex-wrap items-center gap-2 text-sm">
+      <span v-if="currentGroupAdvisor" class="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1 font-medium text-primary-900">
+        <UserCheck class="size-4 shrink-0 text-primary-700" aria-hidden="true" />
+        {{ tr('ครูที่ปรึกษา:', 'Advisor:') }} {{ currentGroupAdvisor.label }}
+      </span>
+      <span v-if="currentTeacherAdvisedGroups.length" class="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1 font-medium text-primary-900">
+        <UserCheck class="size-4 shrink-0 text-primary-700" aria-hidden="true" />
+        {{ tr('ที่ปรึกษากลุ่มเรียน:', 'Advisor for:') }} {{ currentTeacherAdvisedGroups.join(', ') }}
+      </span>
+      <button v-if="advisorFilter" type="button" class="text-xs font-semibold text-primary-700 underline" @click="advisorFilter = ''">
+        {{ tr('ล้างตัวกรองครูที่ปรึกษา', 'Clear advisor filter') }}
+      </button>
     </div>
     <div class="mt-3 flex flex-wrap items-center gap-2">
       <template v-if="slots.length">
@@ -819,6 +868,15 @@ onBeforeUnmount(() => destinationsController?.abort())
         </div>
         <p v-if="filters.length" role="status" class="mt-2 text-sm">{{ tr(`คาบที่เกี่ยวข้อง ${matchingPeriods} จาก ${selectedRows.length} คาบในมุมมองนี้`, `${matchingPeriods} of ${selectedRows.length} periods match in this view`) }}</p>
       </fieldset>
+    </div>
+
+    <div v-if="activeCustomConstraints.length" class="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm">
+      <p class="font-semibold text-slate-800">{{ tr(`เงื่อนไขเพิ่มเติมที่กำหนดเอง (${activeCustomConstraints.length} ข้อ)`, `Active Custom Constraints (${activeCustomConstraints.length})`) }}</p>
+      <ul class="mt-1.5 flex flex-wrap gap-1.5">
+        <li v-for="c in activeCustomConstraints" :key="c.id || c.label" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700">
+          {{ c.label }}
+        </li>
+      </ul>
     </div>
 
     <div v-if="canEdit && editMode && !activeBlock" class="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-primary-900" role="status">
@@ -949,6 +1007,11 @@ onBeforeUnmount(() => destinationsController?.abort())
       <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 rounded-xl bg-slate-50 p-3.5 text-sm">
         <dt class="font-semibold text-slate-500">{{ tr('กลุ่มเรียน', 'Class Group') }}</dt>
         <dd>{{ detailInfo.groupName || '—' }}<span v-if="detailInfo.studentCount != null"> ({{ detailInfo.studentCount }} {{ tr('คน', 'students') }})</span></dd>
+
+        <template v-if="detailInfo.advisorLabel">
+          <dt class="font-semibold text-slate-500">{{ tr('ครูที่ปรึกษา', 'Advisor') }}</dt>
+          <dd>{{ detailInfo.advisorLabel }}</dd>
+        </template>
 
         <dt class="font-semibold text-slate-500">{{ tr('ครูผู้สอน', 'Teacher') }}</dt>
         <dd>{{ detailInfo.teacherName || '—' }}</dd>

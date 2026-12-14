@@ -47,6 +47,8 @@ function normalizeRows(rows) {
   return rows.map((row) => {
     const clean = Object.fromEntries(COLS.map((key) => [key, String(row[key]).trim()]))
     if (row.event_id != null && String(row.event_id).trim() !== '') clean.event_id = String(row.event_id).trim()
+    if (row.advisor_id != null && String(row.advisor_id).trim() !== '') clean.advisor_id = String(row.advisor_id).trim()
+    if (row.advisor_name != null && String(row.advisor_name).trim() !== '') clean.advisor_name = String(row.advisor_name).trim()
     return clean
   })
 }
@@ -61,13 +63,18 @@ export async function fetchSchedule(id, options) {
     canUndo: Boolean(data.canUndo),
     undoDepth: Number.isFinite(Number(data.undoDepth)) ? Number(data.undoDepth) : 0,
     notices: Array.isArray(data.notices) ? data.notices : [],
+    customConstraints: Array.isArray(data.customConstraints) ? data.customConstraints : [],
     rules: Object.fromEntries(Object.entries(RULE_IDS).map(([code, ruleId]) => [
       code, Array.isArray(data.enabledCodes) ? data.enabledCodes.includes(code) : Boolean(data.rules?.[ruleId] || data.rules?.[code]),
     ])),
     validation: data.validation,
     displayTables: data.lookups && {
-      teacher: data.lookups.teachers, room: data.lookups.rooms, student_group: data.lookups.groups,
-      subject: data.lookups.subjects, timeslot: data.lookups.timeslots,
+      teacher: data.lookups.teachers,
+      room: data.lookups.rooms,
+      student_group: data.lookups.groups,
+      advisors: Array.isArray(data.lookups.advisors) ? data.lookups.advisors : [],
+      subject: data.lookups.subjects,
+      timeslot: data.lookups.timeslots,
     },
   }
 }

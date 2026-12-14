@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { Cpu, CheckCircle2, Clock, AlertTriangle } from 'lucide-vue-next'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
+import CustomConstraintsEditor from '../components/CustomConstraintsEditor.vue'
 import { useDataset } from '../stores/dataset'
 import { useAuth } from '../stores/auth'
 import { TYPES, TYPE_KEYS } from '../lib/schema'
@@ -29,11 +30,14 @@ const clock = ref(Date.now())
 const importIssues = ref([])
 const submittedFiles = ref([])
 const submitted = ref([])
+const submittedConstraintsSig = ref('')
 const cancelling = ref(false)
 const seed = 1
 let poll, tick, controller, lastRequest, importedDataset
 const busy = computed(() => ['importing', 'submitting', 'queued', 'running', 'loadingResult'].includes(status.value))
-const changedRules = computed(() => submitted.value.join() !== chosen.value.join())
+const activeConstraints = computed(() => store.customConstraints.filter((c) => c && c.enabled !== false))
+const currentConstraintsSig = computed(() => JSON.stringify(activeConstraints.value.map((c) => ({ type: c.type, params: c.params, label: c.label }))))
+const changedRules = computed(() => submitted.value.join() !== chosen.value.join() || submittedConstraintsSig.value !== currentConstraintsSig.value)
 const queueSeconds = computed(() => queuedAt.value == null ? null : Math.max(0, Math.floor(((startedAt.value ?? clock.value) - queuedAt.value) / 1000)))
 const runningSeconds = computed(() => startedAt.value == null ? null : Math.max(0, Math.floor((clock.value - startedAt.value) / 1000)))
 
@@ -57,6 +61,14 @@ async function start() {
   startedAt.value = null
   importIssues.value = []
   submitted.value = [...chosen.value]
+  submittedConstraintsSig.value = currentConstraintsSig.value
+  const constraintsToSend = store.customConstraints.map((c) => ({
+    ...(c.id && !String(c.id).startsWith('local_') ? { id: c.id } : {}),
+    type: c.type,
+    enabled: c.enabled !== false,
+    label: c.label,
+    params: c.params,
+  }))
   submittedFiles.value = TYPE_KEYS.map((key) => ({ key, file: TYPES[key].file, count: store.tables[key].rows.length }))
   const signal = (controller = new AbortController()).signal
   const importBody = JSON.stringify(datasetPayload(store.tables))
@@ -84,7 +96,13 @@ async function start() {
       importedDataset = { body: importBody, datasetId: dataset.datasetId, datasetVersion: dataset.version }
     }
     const { datasetId, datasetVersion } = saved ? { datasetId: source.id, datasetVersion: source.version } : importedDataset
-    const body = JSON.stringify({ datasetId, datasetVersion, rules: submitted.value, seed })
+    const body = JSON.stringify({
+      datasetId,
+      datasetVersion,
+      rules: submitted.value,
+      customConstraints: constraintsToSend,
+      seed,
+    })
     status.value = 'submitting'
     if (lastRequest?.body !== body) lastRequest = { body, key: crypto.randomUUID() }
     const data = await readJson('/api/solve-jobs', {
@@ -192,6 +210,7 @@ const statusLabel = computed(() => ({
   />
   <div class="grid gap-4 xl:grid-cols-[1.3fr_1fr]">
 
+  <div class="min-w-0">
   <section class="card">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <h2 class="text-lg font-bold">{{ tr('เงื่อนไขพิเศษ', 'Special Conditions') }}</h2>
@@ -204,6 +223,8 @@ const statusLabel = computed(() => ({
       <input v-model="rules[r.id]" type="checkbox" class="size-5 shrink-0 accent-emerald-700" :disabled="busy" />
     </label>
   </section>
+  <CustomConstraintsEditor :disabled="busy" />
+  </div>
 
   <section class="card self-start">
     <div class="flex items-center gap-3">
@@ -246,7 +267,11 @@ const statusLabel = computed(() => ({
       <li v-for="(item, index) in [...importIssues, ...(solver?.diagnosis ?? [])]" :key="index">{{ item.message ?? item }}<span v-if="item.fix"> · {{ item.fix }}</span></li>
     </ul>
     <RouterLink v-if="importIssues.length" to="/validate" class="mt-2 inline-block text-primary-700 underline">{{ tr('กลับไปตรวจสอบข้อมูล', 'Return to Validation') }}</RouterLink>
-    <p v-if="status !== 'idle'" class="mt-1 text-sm text-slate-600">{{ tr('เงื่อนไขที่ส่ง', 'Rules:') }} {{ submitted.length ? submitted.join(', ') : tr('ไม่มี (เฉพาะ H1–H8)', 'None (H1–H8 only)') }} · Seed {{ solver?.seed ?? seed }}</p>
+    <p v-if="status !== 'idle'" class="mt-1 text-sm text-slate-600">
+      {{ tr('เงื่อนไขที่ส่ง', 'Rules:') }} {{ submitted.length ? submitted.join(', ') : tr('ไม่มี (เฉพาะ H1–H8)', 'None (H1–H8 only)') }}
+      <span v-if="solver?.customConstraints?.filter(c => c.enabled !== false).length"> · {{ tr(`เงื่อนไขเพิ่มเติม ${solver.customConstraints.filter(c => c.enabled !== false).length} ข้อ`, `${solver.customConstraints.filter(c => c.enabled !== false).length} custom`) }}</span>
+      · Seed {{ solver?.seed ?? seed }}
+    </p>
     <p v-if="scheduleId && changedRules" class="mt-2 text-sm text-amber-700">{{ tr('ตารางนี้ใช้เงื่อนไขชุดก่อนหน้า กดเริ่มจัดตารางเพื่อใช้ชุดที่เลือกใหม่', 'The displayed schedule used earlier rules. Run again to apply your updated selection.') }}</p>
     <RouterLink v-if="status === 'succeeded'" :to="{ path: '/timetable', query: { scheduleId } }" class="btn mt-3">{{ tr('ดูตารางเรียน', 'Open Timetable') }}</RouterLink>
   </section>

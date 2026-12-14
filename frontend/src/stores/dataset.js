@@ -14,6 +14,7 @@ export const useDataset = defineStore('dataset', () => {
   const draft = load()
   const tables = ref(draft.tables ?? {}) // type -> { columns, rows, sourceName }
   const log = ref(draft.log ?? [])
+  const customConstraints = ref(Array.isArray(draft.customConstraints) ? draft.customConstraints : [])
   const undoStack = ref([])
   const serverSource = ref(null)
   const saveError = ref(false)
@@ -25,18 +26,44 @@ export const useDataset = defineStore('dataset', () => {
   const allFilesReady = computed(() => TYPE_KEYS.every((k) => tables.value[k]))
   const ready = computed(() => allFilesReady.value && errors.value.length === 0)
 
-  watch([tables, log], () => {
-    try { localStorage.setItem(KEY, JSON.stringify({ tables: tables.value, log: log.value })); saveError.value = false }
+  watch([tables, log, customConstraints], () => {
+    try {
+      localStorage.setItem(KEY, JSON.stringify({
+        tables: tables.value,
+        log: log.value,
+        customConstraints: customConstraints.value,
+      }))
+      saveError.value = false
+    }
     catch { saveError.value = true }
   }, { deep: true })
 
   watch(tables, () => { serverSource.value = null }, { deep: true, flush: 'sync' })
 
-  function replaceDraft(nextTables, nextLog = []) {
+  function replaceDraft(nextTables, nextLog = [], nextConstraints = []) {
     tables.value = nextTables
     log.value = nextLog
+    customConstraints.value = Array.isArray(nextConstraints) ? nextConstraints : []
     undoStack.value = []
     clearScheduleResult()
+  }
+
+  function setCustomConstraints(list) {
+    customConstraints.value = Array.isArray(list) ? list : []
+  }
+
+  function addCustomConstraint(item) {
+    customConstraints.value = [...customConstraints.value, item]
+  }
+
+  function toggleCustomConstraint(id, enabled) {
+    customConstraints.value = customConstraints.value.map((c) =>
+      c.id === id ? { ...c, enabled: Boolean(enabled) } : c
+    )
+  }
+
+  function removeCustomConstraint(id) {
+    customConstraints.value = customConstraints.value.filter((c) => c.id !== id)
   }
 
   function setTable(type, t) {
@@ -52,6 +79,7 @@ export const useDataset = defineStore('dataset', () => {
   function clearAll() {
     tables.value = {}
     log.value = []
+    customConstraints.value = []
     undoStack.value = []
     clearScheduleResult()
   }
@@ -98,5 +126,9 @@ export const useDataset = defineStore('dataset', () => {
     log.value.pop()
   }
 
-  return { tables, log, issues, errors, warnings, summary, allFilesReady, ready, saveError, undoStack, serverSource, replaceDraft, setTable, removeTable, clearAll, editCell, addRow, removeRow, undo }
+  return {
+    tables, log, customConstraints, issues, errors, warnings, summary, allFilesReady, ready, saveError, undoStack, serverSource,
+    replaceDraft, setCustomConstraints, addCustomConstraint, toggleCustomConstraint, removeCustomConstraint,
+    setTable, removeTable, clearAll, editCell, addRow, removeRow, undo,
+  }
 })
