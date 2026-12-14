@@ -5,10 +5,9 @@ import TimetablePrint from '../components/TimetablePrint.vue'
 import { buildAdvisorList, groupAdvisorInfo, timetableNames, timetableSections } from '../lib/timetableSections'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
 import { useDataset } from '../stores/dataset'
-import { downloadBlob, downloadCsv } from '../lib/csv'
+import { downloadCsv } from '../lib/csv'
 import { COLS, checkSchedule } from '../lib/checkSchedule'
 import { inputTables, scheduleResult, scheduleStorageError } from '../lib/scheduleResult'
-import { downloadWorkbook } from '../lib/exportWorkbook'
 import { lang, ruleTitle, tr } from '../lib/preferences'
 
 const store = useDataset()
@@ -19,7 +18,6 @@ const serverReport = ref(null)
 const serverTables = ref(null)
 const lockedRules = ref(false)
 const error = ref('')
-const exporting = ref(false)
 const advisorFilter = ref('')
 const includeAdvisorCsv = ref(false)
 watch(scheduleResult, (result) => {
@@ -106,34 +104,6 @@ function exportCsv() {
       ? 'output-with-advisor.csv'
       : 'output.csv'
   downloadCsv(filename, cols, outRows)
-}
-
-const exportingWord = ref(false)
-async function exportWord() {
-  if (!canExportExcel.value || exportingWord.value) return
-  exportingWord.value = true
-  error.value = ''
-  try {
-    const { createWord } = await import('../lib/exportWord')
-    const filename = advisorFilter.value ? `timetable-${advisorFilter.value}.docx` : 'timetable.docx'
-    downloadBlob(filename, await createWord(rows.value, tables.value, { advisorId: advisorFilter.value }))
-  } catch (cause) {
-    error.value = `${tr('สร้างไฟล์ Word ไม่สำเร็จ', 'Failed to create Word document')} · ${cause.message}`
-  } finally {
-    exportingWord.value = false
-  }
-}
-
-async function exportExcel() {
-  if (!canExportExcel.value || exporting.value) return
-  exporting.value = true
-  error.value = ''
-  try {
-    const filename = advisorFilter.value ? `timetable-${advisorFilter.value}.xlsx` : 'timetable.xlsx'
-    await downloadWorkbook(rows.value, JSON.parse(JSON.stringify(tables.value)), { advisorId: advisorFilter.value, filename })
-  }
-  catch (e) { error.value = `${tr('สร้างไฟล์ Excel ไม่สำเร็จ', 'Failed to build Excel workbook')} · ${e.message}` }
-  finally { exporting.value = false }
 }
 
 </script>
@@ -240,21 +210,25 @@ async function exportExcel() {
     <section class="card flex flex-col items-start">
       <span class="icon-tile"><FileSpreadsheet class="size-5" /></span>
       <h2 class="mt-3 font-bold">{{ tr('ตารางเรียน Excel', 'Excel Workbook') }}</h2>
-      <p class="mb-4 text-sm text-slate-500">{{ tr('สมุดงานแยกตามกลุ่มเรียน พร้อมชื่อครูที่ปรึกษา ตาราง และรายวิชา', 'Formatted workbook per class group with advisor info and subject summary') }}</p>
-      <button class="btn-ghost mt-auto" :disabled="!canExportExcel || exporting" @click="exportExcel"><Download class="size-4" /> {{ exporting ? tr('กำลังสร้าง Excel…', 'Generating Excel…') : tr('ดาวน์โหลด Excel', 'Download Excel') }}</button>
+      <p class="mb-4 text-sm text-slate-500">{{ tr('เลือกตารางกลุ่มเรียน ครู หรือห้อง แล้วดาวน์โหลดเป็นสมุดงาน Excel แยกชีต', 'Select class group, teacher, or room timetables to download as an Excel workbook') }}</p>
+      <div class="mt-auto">
+        <TimetablePrint format="excel" :rows="rows" :sections="pdfSections" :slots="tables.timeslot ?? []" :subjects="tables.subject ?? []" :names="pdfNames.subject" :teachers="pdfNames.teacher" :tables="tables" :advisors="advisorList" :default-advisor-id="advisorFilter" :disabled="!canExportExcel" />
+      </div>
     </section>
     <section class="card flex flex-col items-start">
       <span class="icon-tile"><FileText class="size-5" /></span>
       <h2 class="mt-3 font-bold">{{ tr('ตารางเรียน Word', 'Word Document') }}</h2>
-      <p class="mb-4 text-sm text-slate-500">{{ tr('เอกสารแก้ไขได้ แยกตามกลุ่มเรียน พร้อมครูที่ปรึกษาและสรุปรายวิชา', 'Editable timetables by class group with advisor info and summaries.') }}</p>
-      <button class="btn-ghost mt-auto" :disabled="!canExportExcel || exportingWord" @click="exportWord"><Download class="size-4" /> {{ exportingWord ? tr('กำลังสร้าง Word…', 'Generating Word…') : tr('ดาวน์โหลด Word', 'Download Word') }}</button>
+      <p class="mb-4 text-sm text-slate-500">{{ tr('เลือกตารางกลุ่มเรียน ครู หรือห้อง แล้วดาวน์โหลดเป็นเอกสาร Word แก้ไขต่อได้', 'Select class group, teacher, or room timetables to download as an editable Word document') }}</p>
+      <div class="mt-auto">
+        <TimetablePrint format="word" :rows="rows" :sections="pdfSections" :slots="tables.timeslot ?? []" :subjects="tables.subject ?? []" :names="pdfNames.subject" :teachers="pdfNames.teacher" :tables="tables" :advisors="advisorList" :default-advisor-id="advisorFilter" :disabled="!canExportExcel" />
+      </div>
     </section>
     <section class="card flex flex-col items-start">
       <span class="icon-tile"><FileText class="size-5" /></span>
       <h2 class="mt-3 font-bold">{{ tr('ตารางเรียน PDF', 'PDF Document') }}</h2>
       <p class="mb-4 text-sm text-slate-500">{{ tr('เลือกตารางกลุ่มเรียน ครู หรือห้อง แล้วดาวน์โหลดเป็นไฟล์ PDF ขนาด A4 โดยตรง', 'Select class group, teacher, or room timetables and download an A4 PDF directly') }}</p>
       <div class="mt-auto">
-        <TimetablePrint :sections="pdfSections" :slots="tables.timeslot ?? []" :subjects="tables.subject ?? []" :names="pdfNames.subject" :teachers="pdfNames.teacher" :tables="tables" :advisors="advisorList" :default-advisor-id="advisorFilter" :disabled="!canDownload || !tables.timeslot?.length" />
+        <TimetablePrint format="pdf" :rows="rows" :sections="pdfSections" :slots="tables.timeslot ?? []" :subjects="tables.subject ?? []" :names="pdfNames.subject" :teachers="pdfNames.teacher" :tables="tables" :advisors="advisorList" :default-advisor-id="advisorFilter" :disabled="!canDownload || !tables.timeslot?.length" />
       </div>
     </section>
   </div>

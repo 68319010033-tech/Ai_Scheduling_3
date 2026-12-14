@@ -229,17 +229,28 @@ function buildTimetableGridTable(data) {
 }
 
 export async function createWord(rows, tables, options = {}) {
-  const filterAdvisorId = String(options.advisorId ?? '').trim()
-  const sections = []
+  const targets = Array.isArray(options.entries) && options.entries.length
+    ? options.entries.map((entry) => ({
+        mode: entry.mode || 'group',
+        id: String(entry.id || entry.key?.split(':').slice(1).join(':') || '').trim(),
+        rows: Array.isArray(entry.rows) ? entry.rows : rows,
+      })).filter((entry) => entry.id)
+    : (() => {
+        const filterAdvisorId = String(options.advisorId ?? '').trim()
+        const out = []
+        for (const group of tables.student_group ?? []) {
+          const lessons = rows.filter((row) => String(row.group_id) === String(group.group_id))
+          if (!lessons.length) continue
+          const advInfo = groupAdvisorInfo(tables, group.group_id, lessons)
+          if (filterAdvisorId && advInfo?.advisorId !== filterAdvisorId) continue
+          out.push({ mode: 'group', id: String(group.group_id), rows: lessons })
+        }
+        return out
+      })()
 
-  for (const group of tables.student_group ?? []) {
-    const lessons = rows.filter((row) => String(row.group_id) === String(group.group_id))
-    if (!lessons.length) continue
-    const advInfo = groupAdvisorInfo(tables, group.group_id, lessons)
-    if (filterAdvisorId && advInfo?.advisorId !== filterAdvisorId) continue
-
-    const data = buildFormalSheetData({ rows, tables, mode: 'group', id: group.group_id })
-    sections.push({
+  const sections = targets.map((target) => {
+    const data = buildFormalSheetData({ rows: target.rows, tables, mode: target.mode, id: target.id })
+    return {
       properties: {
         page: {
           size: { width: 11906, height: 16838, orientation: PageOrientation.LANDSCAPE },
@@ -248,11 +259,11 @@ export async function createWord(rows, tables, options = {}) {
       },
       children: [
         buildTopHeaderTable(data),
-        textPara('', { size: 6, before: 40, after: 40 }),
+        textPara('', { size: 10, before: 80, after: 80 }),
         buildTimetableGridTable(data),
       ],
-    })
-  }
+    }
+  })
 
   return Packer.toBlob(new Document({ sections }))
 }
