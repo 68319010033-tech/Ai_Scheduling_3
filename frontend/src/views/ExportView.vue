@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { Download, ExternalLink, FileCheck, FileSpreadsheet, FileText, AlertTriangle, UserCheck } from 'lucide-vue-next'
+import { Download, FileCheck, FileSpreadsheet, FileText, AlertTriangle } from 'lucide-vue-next'
 import TimetablePrint from '../components/TimetablePrint.vue'
 import { buildAdvisorList, groupAdvisorInfo, timetableNames, timetableSections } from '../lib/timetableSections'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
@@ -18,7 +18,6 @@ const serverReport = ref(null)
 const serverTables = ref(null)
 const lockedRules = ref(false)
 const error = ref('')
-const advisorFilter = ref('')
 const includeAdvisorCsv = ref(false)
 watch(scheduleResult, (result) => {
   if (!result) {
@@ -27,7 +26,6 @@ watch(scheduleResult, (result) => {
     serverReport.value = null
     serverTables.value = null
     lockedRules.value = false
-    advisorFilter.value = ''
     on.value = { A: false, B: false, C: false, D: false, E: false }
     return
   }
@@ -65,18 +63,6 @@ const canDownload = computed(() => results.value.length > 0 && !failed.value.len
 const canExportExcel = computed(() => canDownload.value && ['timeslot', 'subject', 'student_group'].every((key) => tables.value[key]?.length))
 
 const advisorList = computed(() => buildAdvisorList(tables.value, rows.value))
-const activeAdvisor = computed(() => advisorList.value.find((a) => a.advisor_id === advisorFilter.value) ?? null)
-const filteredRows = computed(() => {
-  if (!activeAdvisor.value) return rows.value
-  const allowed = new Set(activeAdvisor.value.group_ids)
-  return rows.value.filter((r) => allowed.has(r.group_id))
-})
-const htmlAdvisorUrl = computed(() => {
-  const id = scheduleResult.value?.id
-  if (!id) return ''
-  const base = `/api/schedules/${encodeURIComponent(id)}/export?format=html&view=advisor`
-  return advisorFilter.value ? `${base}&advisorId=${encodeURIComponent(advisorFilter.value)}` : base
-})
 
 const pdfNames = computed(() => timetableNames(tables.value))
 const pdfSections = computed(() => {
@@ -86,10 +72,9 @@ const pdfSections = computed(() => {
 
 function exportCsv() {
   if (!canDownload.value) return
-  const sourceRows = filteredRows.value
   const cols = includeAdvisorCsv.value ? [...COLS, 'advisor_id', 'advisor_name'] : COLS
   const outRows = includeAdvisorCsv.value
-    ? sourceRows.map((row) => {
+    ? rows.value.map((row) => {
         const adv = groupAdvisorInfo(tables.value, row.group_id, rows.value)
         return {
           ...row,
@@ -97,12 +82,8 @@ function exportCsv() {
           advisor_name: row.advisor_name || adv?.advisorName || '',
         }
       })
-    : sourceRows
-  const filename = advisorFilter.value
-    ? `output-${advisorFilter.value}.csv`
-    : includeAdvisorCsv.value
-      ? 'output-with-advisor.csv'
-      : 'output.csv'
+    : rows.value
+  const filename = includeAdvisorCsv.value ? 'output-with-advisor.csv' : 'output.csv'
   downloadCsv(filename, cols, outRows)
 }
 
@@ -158,37 +139,6 @@ function exportCsv() {
     </div>
   </section>
 
-  <section v-if="canDownload && advisorList.length" class="card mt-5">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div class="flex flex-wrap items-center gap-2">
-        <UserCheck class="size-5 shrink-0 text-primary-700" aria-hidden="true" />
-        <label for="export-advisor-filter" class="font-bold">{{ tr('กรองการส่งออกตามครูที่ปรึกษา', 'Filter Exports by Advisor') }}</label>
-        <select
-          id="export-advisor-filter"
-          v-model="advisorFilter"
-          class="max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-        >
-          <option value="">{{ tr('ทุกกลุ่มเรียน (ไม่กรอง)', 'All class groups (unfiltered)') }}</option>
-          <option v-for="adv in advisorList" :key="adv.advisor_id" :value="adv.advisor_id">
-            {{ adv.label }} ({{ adv.group_ids.length }} {{ tr('กลุ่ม', 'groups') }})
-          </option>
-        </select>
-        <span v-if="activeAdvisor" class="status-chip bg-primary-50 text-primary-700">
-          {{ tr(`เลือก ${activeAdvisor.group_ids.length} กลุ่ม (${filteredRows.length} คาบ)`, `${activeAdvisor.group_ids.length} group(s) · ${filteredRows.length} periods`) }}
-        </span>
-      </div>
-      <a
-        v-if="htmlAdvisorUrl"
-        :href="htmlAdvisorUrl"
-        target="_blank"
-        rel="noopener"
-        class="btn-ghost !min-h-9 !px-3 !py-1.5 text-xs"
-      >
-        <ExternalLink class="size-3.5" /> {{ tr('ดูรายงาน HTML แยกตามครูที่ปรึกษา', 'Open HTML Report by Advisor') }}
-      </a>
-    </div>
-  </section>
-
   <div class="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
     <section class="card flex flex-col items-start">
       <span class="icon-tile"><FileCheck class="size-5" /></span>
@@ -200,11 +150,9 @@ function exportCsv() {
       </label>
       <button class="btn mt-auto" :disabled="!canDownload" @click="exportCsv">
         <Download class="size-4" />
-        {{ advisorFilter
-          ? tr(`ดาวน์โหลด CSV (${advisorFilter})`, `Download CSV (${advisorFilter})`)
-          : includeAdvisorCsv
-            ? tr('ดาวน์โหลด CSV (+ครูที่ปรึกษา)', 'Download CSV (+Advisor)')
-            : tr('ดาวน์โหลด output.csv', 'Download output.csv') }}
+        {{ includeAdvisorCsv
+          ? tr('ดาวน์โหลด CSV (+ครูที่ปรึกษา)', 'Download CSV (+Advisor)')
+          : tr('ดาวน์โหลด output.csv', 'Download output.csv') }}
       </button>
     </section>
     <section class="card flex flex-col items-start">
@@ -212,7 +160,7 @@ function exportCsv() {
       <h2 class="mt-3 font-bold">{{ tr('ตารางเรียน Excel', 'Excel Workbook') }}</h2>
       <p class="mb-4 text-sm text-slate-500">{{ tr('เลือกตารางกลุ่มเรียน ครู หรือห้อง แล้วดาวน์โหลดเป็นสมุดงาน Excel แยกชีต', 'Select class group, teacher, or room timetables to download as an Excel workbook') }}</p>
       <div class="mt-auto">
-        <TimetablePrint format="excel" :rows="rows" :sections="pdfSections" :slots="tables.timeslot ?? []" :subjects="tables.subject ?? []" :names="pdfNames.subject" :teachers="pdfNames.teacher" :tables="tables" :advisors="advisorList" :default-advisor-id="advisorFilter" :disabled="!canExportExcel" />
+        <TimetablePrint format="excel" :rows="rows" :sections="pdfSections" :slots="tables.timeslot ?? []" :subjects="tables.subject ?? []" :names="pdfNames.subject" :teachers="pdfNames.teacher" :tables="tables" :advisors="advisorList" :disabled="!canExportExcel" />
       </div>
     </section>
     <section class="card flex flex-col items-start">
@@ -220,7 +168,7 @@ function exportCsv() {
       <h2 class="mt-3 font-bold">{{ tr('ตารางเรียน Word', 'Word Document') }}</h2>
       <p class="mb-4 text-sm text-slate-500">{{ tr('เลือกตารางกลุ่มเรียน ครู หรือห้อง แล้วดาวน์โหลดเป็นเอกสาร Word แก้ไขต่อได้', 'Select class group, teacher, or room timetables to download as an editable Word document') }}</p>
       <div class="mt-auto">
-        <TimetablePrint format="word" :rows="rows" :sections="pdfSections" :slots="tables.timeslot ?? []" :subjects="tables.subject ?? []" :names="pdfNames.subject" :teachers="pdfNames.teacher" :tables="tables" :advisors="advisorList" :default-advisor-id="advisorFilter" :disabled="!canExportExcel" />
+        <TimetablePrint format="word" :rows="rows" :sections="pdfSections" :slots="tables.timeslot ?? []" :subjects="tables.subject ?? []" :names="pdfNames.subject" :teachers="pdfNames.teacher" :tables="tables" :advisors="advisorList" :disabled="!canExportExcel" />
       </div>
     </section>
     <section class="card flex flex-col items-start">
@@ -228,7 +176,7 @@ function exportCsv() {
       <h2 class="mt-3 font-bold">{{ tr('ตารางเรียน PDF', 'PDF Document') }}</h2>
       <p class="mb-4 text-sm text-slate-500">{{ tr('เลือกตารางกลุ่มเรียน ครู หรือห้อง แล้วดาวน์โหลดเป็นไฟล์ PDF ขนาด A4 โดยตรง', 'Select class group, teacher, or room timetables and download an A4 PDF directly') }}</p>
       <div class="mt-auto">
-        <TimetablePrint format="pdf" :rows="rows" :sections="pdfSections" :slots="tables.timeslot ?? []" :subjects="tables.subject ?? []" :names="pdfNames.subject" :teachers="pdfNames.teacher" :tables="tables" :advisors="advisorList" :default-advisor-id="advisorFilter" :disabled="!canDownload || !tables.timeslot?.length" />
+        <TimetablePrint format="pdf" :rows="rows" :sections="pdfSections" :slots="tables.timeslot ?? []" :subjects="tables.subject ?? []" :names="pdfNames.subject" :teachers="pdfNames.teacher" :tables="tables" :advisors="advisorList" :disabled="!canDownload || !tables.timeslot?.length" />
       </div>
     </section>
   </div>
