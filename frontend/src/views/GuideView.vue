@@ -1,8 +1,11 @@
 <script setup>
-import { computed } from 'vue'
-import { ArrowRight, BookOpen, CalendarDays, Cpu, Download, FileText, ShieldCheck, UploadCloud } from 'lucide-vue-next'
+import { computed, useTemplateRef } from 'vue'
+import { ArrowRight, BookOpen, CalendarDays, Cpu, Download, Eye, FileText, ShieldCheck, UploadCloud } from 'lucide-vue-next'
+import SampleFilesModal from '../components/SampleFilesModal.vue'
 import { tr, typeLabel } from '../lib/preferences'
 import { TYPES } from '../lib/schema'
+
+const sampleModal = useTemplateRef('sampleModal')
 
 const steps = computed(() => [
   {
@@ -12,7 +15,7 @@ const steps = computed(() => [
     action: tr('ไปหน้านำเข้าข้อมูล', 'Open Upload'),
     description: tr('เตรียมข้อมูลต้นทางให้ครบทั้ง 7 ประเภท', 'Prepare all seven input files.'),
     instructions: [
-      tr('เลือกหรือลากไฟล์ CSV ลงในหน้านำเข้าข้อมูล', 'Select or drop your CSV files on the Upload page.'),
+      tr('เลือกหรือลากไฟล์ CSV ลงในหน้านำเข้าข้อมูล (หรือกดดูและโหลดไฟล์ตัวอย่างด้านข้าง)', 'Select or drop your CSV files on the Upload page, or download the sample files beside.'),
       tr('ตรวจสอบว่าไฟล์เข้าครบทั้ง 7 ประเภท', 'Check that all seven file types are present.'),
       tr('ดาวน์โหลดข้อมูล CSV จากการ์ดของไฟล์ได้หลังนำเข้า', 'Download the current CSV from its card after importing.'),
     ],
@@ -36,7 +39,7 @@ const steps = computed(() => [
     action: tr('ไปหน้าจัดตาราง', 'Open Generate'),
     description: tr('กำหนดเงื่อนไขให้ระบบค้นหาตารางที่เหมาะสม', 'Choose rules and let the solver find a timetable.'),
     instructions: [
-      tr('เลือกเงื่อนไขพิเศษ 2 ข้อตามที่จับสลาก', 'Select the two assigned rules.'),
+      tr('เลือกเงื่อนไขพิเศษ A–E ได้อิสระ (0–5 ข้อ) และเพิ่มเงื่อนไขเพิ่มเติมเองได้ตามต้องการ', 'Select any special rules A–E (0–5) and optionally add custom constraints.'),
       tr('กด “เริ่มจัดตาราง” และติดตามสถานะการประมวลผล', 'Start generation and follow the processing status.'),
       tr('เมื่อสำเร็จ ให้กด “ดูตารางเรียน”', 'Open the timetable when the job succeeds.'),
     ],
@@ -48,7 +51,7 @@ const steps = computed(() => [
     action: tr('ไปหน้าตารางเรียน', 'Open Timetable'),
     description: tr('ดูผลลัพธ์และปรับตำแหน่งคาบเรียน', 'Explore the result and adjust lesson placement.'),
     instructions: [
-      tr('เลือกกลุ่มเรียน ครู หรือห้อง แล้วแตะคาบเพื่อดูรายละเอียด', 'Choose a group, teacher or room, then select a lesson for details.'),
+      tr('เลือกกลุ่มเรียน (กรองตามครูที่ปรึกษาได้), ครู หรือห้อง แล้วแตะคาบเพื่อดูรายละเอียด', 'Choose a group (filterable by advisor), teacher or room, then select a lesson for details.'),
       tr('เปิด “โหมดย้ายคาบ” เลือกคาบและช่องสีเขียว ช่องสีแดงจะแจ้งสาเหตุที่วางไม่ได้', 'In move mode, select a lesson and a green slot. Red slots explain conflicts.'),
       tr('ตั้งชื่อและกด “บันทึกตารางนี้” เพื่อเปิดใช้อีกครั้ง', 'Name and save the timetable to reopen it later.'),
     ],
@@ -61,14 +64,15 @@ const steps = computed(() => [
     description: tr('ตรวจผลและดาวน์โหลดไฟล์ที่ต้องการ', 'Review validation and download your files.'),
     instructions: [
       tr('ตรวจให้แน่ใจว่าผลขึ้นว่า “พร้อมส่งออก”', 'Make sure validation shows the timetable is ready.'),
-      tr('เลือก output.csv สำหรับส่งผล หรือ Excel และ Word สำหรับแก้ไขต่อ', 'Choose output.csv for submission, or Excel and Word for editing.'),
-      tr('สำหรับ PDF เลือกกลุ่มเรียน ครู หรือห้อง แล้วกดดาวน์โหลด PDF', 'For PDF, select groups, teachers or rooms and click Download PDF.'),
+      tr('เลือก output.csv สำหรับส่งผล หรือ Excel และ Word สำหรับแก้ไขต่อ (รองรับกรองตามครูที่ปรึกษา)', 'Choose output.csv for submission, or Excel and Word for editing (with advisor info & filtering).'),
+      tr('สำหรับ PDF เลือกกลุ่มเรียน ครู หรือห้อง แล้วกดดาวน์โหลด PDF ลงเครื่องโดยตรง', 'For PDF, select groups, teachers or rooms and click Download PDF directly.'),
     ],
   },
 ])
 </script>
 
 <template>
+  <SampleFilesModal ref="sampleModal" />
   <div class="workspace">
     <header class="guide-hero relative overflow-hidden rounded-2xl p-6 sm:p-8">
       <BookOpen class="pointer-events-none absolute -right-6 -bottom-12 size-56 rotate-[-12deg] text-white/10 sm:size-72" aria-hidden="true" />
@@ -76,7 +80,12 @@ const steps = computed(() => [
         <p class="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-emerald-100"><BookOpen class="size-4" aria-hidden="true" /> {{ tr('เริ่มต้นใช้งาน', 'Getting started') }}</p>
         <h1 class="mt-4 text-2xl font-bold !text-white sm:text-3xl">{{ tr('คู่มือการใช้งาน', 'User guide') }}</h1>
         <p class="mt-2 max-w-2xl text-sm text-emerald-100 sm:text-base">{{ tr('จัดตารางเรียนและตารางสอนอัตโนมัติใน 5 ขั้นตอน ตั้งแต่เตรียมข้อมูลจนถึงส่งออกผลลัพธ์', 'Create a timetable in five steps, from preparing input data to exporting the result.') }}</p>
-        <RouterLink to="/upload" class="guide-start mt-5 inline-flex min-h-11 items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold">{{ tr('เริ่มใช้งาน', 'Get started') }} <ArrowRight class="size-4" aria-hidden="true" /></RouterLink>
+        <div class="mt-5 flex flex-wrap gap-3">
+          <RouterLink to="/upload" class="guide-start inline-flex min-h-11 items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold">{{ tr('เริ่มใช้งาน', 'Get started') }} <ArrowRight class="size-4" aria-hidden="true" /></RouterLink>
+          <button type="button" class="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/30 bg-white/10 px-4 py-2 text-sm font-semibold text-white transition hover:bg-white/20" @click="sampleModal?.open('teacher')">
+            <Eye class="size-4" aria-hidden="true" /> {{ tr('ดูและโหลดไฟล์ตัวอย่าง (7 ไฟล์)', 'Preview & Download 7 Sample Files') }}
+          </button>
+        </div>
       </div>
     </header>
     <div class="mt-6 mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -101,11 +110,28 @@ const steps = computed(() => [
             </li>
           </ol>
           <div v-if="index === 0" class="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 xl:mt-0 sm:p-4">
-            <p class="mb-3 text-sm font-bold text-primary-900">{{ tr('ไฟล์ที่ต้องเตรียม (7 ไฟล์)', 'Required files (7)') }}</p>
+            <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <p class="text-sm font-bold text-primary-900">{{ tr('ไฟล์ที่ต้องเตรียม (7 ไฟล์)', 'Required files (7)') }}</p>
+              <button type="button" class="inline-flex items-center gap-1 text-xs font-semibold text-primary-700 hover:underline" @click="sampleModal?.open('teacher')">
+                <Eye class="size-3.5" aria-hidden="true" /> {{ tr('ดูตัวอย่างและดาวน์โหลด', 'View & download samples') }}
+              </button>
+            </div>
             <ul class="grid gap-2 sm:grid-cols-2" :aria-label="tr('ไฟล์ที่ต้องนำเข้า', 'Required files')">
-              <li v-for="(type, key) in TYPES" :key="type.file" class="flex min-w-0 items-center gap-2 rounded-lg border border-slate-200 bg-white p-2">
-                <FileText class="size-4 shrink-0 text-primary-700" aria-hidden="true" />
-                <div class="min-w-0"><p class="break-all font-mono text-xs font-semibold">{{ type.file }}</p><p class="text-[11px] text-slate-500">{{ typeLabel(key) }}</p></div>
+              <li v-for="(type, key) in TYPES" :key="type.file">
+                <button
+                  type="button"
+                  class="flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white p-2 text-left transition hover:border-primary-600 hover:bg-primary-50"
+                  @click="sampleModal?.open(key)"
+                >
+                  <span class="flex min-w-0 items-center gap-2">
+                    <FileText class="size-4 shrink-0 text-primary-700" aria-hidden="true" />
+                    <span class="min-w-0">
+                      <span class="block break-all font-mono text-xs font-semibold">{{ type.file }}</span>
+                      <span class="block text-[11px] text-slate-500">{{ typeLabel(key) }}</span>
+                    </span>
+                  </span>
+                  <span class="shrink-0 text-[11px] font-semibold text-primary-700">{{ tr('ตัวอย่าง', 'Sample') }}</span>
+                </button>
               </li>
             </ul>
           </div>

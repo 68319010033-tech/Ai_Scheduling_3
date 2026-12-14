@@ -39,21 +39,27 @@ function wordTable(sheet, start, end, columns) {
   })
 }
 
-export async function createWord(rows, tables) {
-  const workbook = await createWorkbook(rows, tables)
+export async function createWord(rows, tables, options = {}) {
+  const workbook = await createWorkbook(rows, tables, options)
   const sections = workbook.worksheets.map((sheet) => {
-    const grid = sheet.getSheetValues().findIndex((row) => row?.[1] === 'วัน / คาบ')
+    const values = sheet.getSheetValues()
+    const summaryStart = values.findIndex((row) => row?.[1] === 'รหัสวิชา')
+    const grid = values.findIndex((row) => row?.[1] === 'วัน / คาบ')
+    const children = [paragraph(sheet.getCell('A1').text, true, 26)]
+    if (summaryStart > 2 && sheet.getCell('A2').text) {
+      children.push(paragraph(sheet.getCell('A2').text, false, 20))
+    }
+    children.push(
+      wordTable(sheet, summaryStart > 0 ? summaryStart : 2, grid - 2, 8),
+      paragraph('', false, 8),
+      wordTable(sheet, grid, sheet.rowCount, sheet.getRow(grid).actualCellCount),
+    )
     return {
       properties: { page: {
         size: { width: 11906, height: 16838, orientation: PageOrientation.LANDSCAPE },
         margin: { top: 560, bottom: 560, left: 560, right: 560 },
       } },
-      children: [
-        paragraph(sheet.getCell('A1').text, true, 26),
-        wordTable(sheet, 2, grid - 2, 8),
-        paragraph('', false, 8),
-        wordTable(sheet, grid, sheet.rowCount, sheet.getRow(grid).actualCellCount),
-      ],
+      children,
     }
   })
   return Packer.toBlob(new Document({ sections }))

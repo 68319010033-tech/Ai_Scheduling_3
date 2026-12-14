@@ -1,14 +1,16 @@
 <script setup>
 import { computed, ref, useTemplateRef } from 'vue'
-import { CheckCircle2, Circle, Download, Trash2, UploadCloud } from 'lucide-vue-next'
+import { CheckCircle2, Circle, Download, Eye, Trash2, UploadCloud } from 'lucide-vue-next'
 import { useDataset } from '../stores/dataset'
 import { scheduleResult } from '../lib/scheduleResult'
 import { TYPES, TYPE_KEYS, detectType } from '../lib/schema'
 import { downloadCsv, readCsvFile } from '../lib/csv'
 import { tr, typeLabel } from '../lib/preferences'
 import WorkflowHeader from '../components/WorkflowHeader.vue'
+import SampleFilesModal from '../components/SampleFilesModal.vue'
 
 const confirmation = useTemplateRef('confirmation')
+const sampleModal = useTemplateRef('sampleModal')
 const store = useDataset()
 const dragging = ref(false)
 const busy = ref(false)
@@ -65,6 +67,7 @@ async function windowConfirmClear() {
 
 <template>
   <ActionModal ref="confirmation" />
+  <SampleFilesModal ref="sampleModal" />
   <div class="workspace">
   <WorkflowHeader
     :title="tr('นำเข้าข้อมูล', 'Upload Data')"
@@ -76,7 +79,12 @@ async function windowConfirmClear() {
       <h2 class="text-lg font-bold">{{ tr('ชุดข้อมูลของคุณ', 'Your Dataset') }}</h2>
       <p class="text-sm text-slate-500">{{ tr('เลือกไฟล์หลายรายการได้พร้อมกัน', 'You can select multiple files at once') }}</p>
     </div>
-    <span class="status-chip bg-primary-50 text-primary-700">{{ store.summary.filesReady }} / 7 {{ tr('ไฟล์', 'files') }}</span>
+    <div class="flex flex-wrap items-center gap-2">
+      <button type="button" class="btn-ghost !min-h-9 !px-3 !py-1.5 text-xs" @click="sampleModal?.open('teacher')">
+        <Eye class="size-3.5" /> {{ tr('ดูและโหลดไฟล์ตัวอย่าง', 'View Sample Files') }}
+      </button>
+      <span class="status-chip bg-primary-50 text-primary-700">{{ store.summary.filesReady }} / 7 {{ tr('ไฟล์', 'files') }}</span>
+    </div>
   </div>
   <div class="mt-4 h-2 overflow-hidden rounded-full bg-slate-100"><div class="h-full rounded-full bg-primary-600 transition-all" :style="{ width: (store.summary.filesReady / 7 * 100) + '%' }"></div></div>
 
