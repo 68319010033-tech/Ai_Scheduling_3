@@ -1,9 +1,9 @@
 <script setup>
 import { computed, nextTick, ref } from 'vue'
 import { Download } from 'lucide-vue-next'
-import TimetableGrid from './TimetableGrid.vue'
 import { downloadBlob } from '../lib/csv'
 import { renderElementsToPdf } from '../lib/exportPdf'
+import { buildFormalSheetData } from '../lib/formalSheet'
 import { tr } from '../lib/preferences'
 
 const props = defineProps({
@@ -12,6 +12,7 @@ const props = defineProps({
   subjects: Array,
   names: Object,
   teachers: Object,
+  tables: { type: Object, default: () => ({}) },
   advisors: { type: Array, default: () => [] },
   defaultAdvisorId: { type: String, default: '' },
   activeKey: String,
@@ -40,7 +41,28 @@ const chosen = computed(() => props.sections.flatMap((section) =>
   section.entries.filter((entry) => checked.value.includes(entry.key))
 ))
 const pages = computed(() => chosen.value.length)
-const subjectMap = computed(() => new Map(props.subjects.map((subject) => [subject.subject_id, subject])))
+
+const effectiveTables = computed(() => ({
+  timeslot: props.tables?.timeslot ?? props.slots ?? [],
+  subject: props.tables?.subject ?? props.subjects ?? [],
+  student_group: props.tables?.student_group ?? [],
+  room: props.tables?.room ?? [],
+  teacher: props.tables?.teacher ?? Object.entries(props.teachers ?? {}).map(([teacher_id, teacher_name]) => ({ teacher_id, teacher_name })),
+  advisors: props.tables?.advisors ?? props.advisors ?? [],
+}))
+
+const sheetPages = computed(() => chosen.value.map((entry) => {
+  const entityId = entry.id || entry.key.split(':').slice(1).join(':')
+  return {
+    key: entry.key,
+    data: buildFormalSheetData({
+      rows: entry.rows,
+      tables: effectiveTables.value,
+      mode: entry.mode,
+      id: entityId,
+    }),
+  }
+}))
 
 function open() {
   category.value = props.activeKey?.split(':')[0] || 'group'
@@ -57,13 +79,6 @@ function toggleSection(entries, enabled) {
   const keys = new Set(entries.map((entry) => entry.key))
   checked.value = enabled ? [...new Set([...checked.value, ...keys])] : checked.value.filter((key) => !keys.has(key))
 }
-function summary(rows) {
-  const counts = new Map()
-  for (const row of rows) counts.set(row.subject_id, (counts.get(row.subject_id) ?? 0) + 1)
-  return [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([id, count]) => ({
-    ...subjectMap.value.get(id), subject_id: id, count,
-  }))
-}
 
 async function exportPdf() {
   if (!chosen.value.length || busy.value) return
@@ -79,7 +94,8 @@ async function exportPdf() {
       layout: layout.value,
       onProgress: (current, total) => { progress.value = { current, total } },
     })
-    downloadBlob('timetable.pdf', blob)
+    const filename = advisorFilter.value ? `timetable-${advisorFilter.value}.pdf` : 'timetable.pdf'
+    downloadBlob(filename, blob)
     if (dialog.value?.open) dialog.value.close()
   } catch (cause) {
     error.value = `${tr('สร้างไฟล์ PDF ไม่สำเร็จ', 'Failed to generate PDF')} · ${cause.message}`
@@ -152,32 +168,91 @@ async function exportPdf() {
     <ActionModal v-if="error" error @close="error = ''">{{ error }}</ActionModal>
   </dialog>
 
-  <!-- พื้นที่เรนเดอร์หน้า PDF นอกจอ (พื้นขาวเสมอแม้เปิด Dark Mode) -->
+  <!-- พื้นที่เรนเดอร์หน้า PDF นอกจอ รูปแบบตารางเรียนทางการ (ไม่มีโลโก้ และพื้นขาวเสมอแม้เปิด Dark Mode) -->
   <Teleport to="body">
     <div v-if="rendering" ref="stage" class="pdf-render-stage" :class="`pdf-stage-${layout}`" aria-hidden="true">
-      <article v-for="entry in chosen" :key="entry.key" class="pdf-page">
-        <h1>{{ entry.label }} · {{ entry.title }}</h1>
-        <p v-if="entry.mode === 'group' && entry.advisorLabel" class="pdf-advisor">
-          {{ tr('ครูที่ปรึกษา:', 'Advisor:') }} {{ entry.advisorLabel }}
-        </p>
-        <table class="pdf-summary">
+      <article v-for="page in sheetPages" :key="page.key" class="pdf-page">
+        <div class="pdf-formal-top">
+          <div class="pdf-formal-info">
+            <h1 class="pdf-formal-title">{{ page.data.title }}</h1>
+            <dl class="pdf-formal-meta">
+              <template v-for="meta in page.data.metaRows" :key="meta.label">
+                <dt>{{ meta.label }}</dt>
+                <dd>{{ meta.value }}</dd>
+              </template>
+            </dl>
+          </div>
+          <div class="pdf-formal-summary-wrap">
+            <table class="pdf-formal-summary">
+              <thead>
+                <tr>
+                  <th class="col-code">รหัสวิชา</th>
+                  <th class="col-name">ชื่อวิชา</th>
+                  <th class="col-num">ท</th>
+                  <th class="col-num">ป</th>
+                  <th class="col-num">น</th>
+                  <th class="col-num">ช</th>
+                  <th class="col-code">รหัสวิชา</th>
+                  <th class="col-name">ชื่อวิชา</th>
+                  <th class="col-num">ท</th>
+                  <th class="col-num">ป</th>
+                  <th class="col-num">น</th>
+                  <th class="col-num">ช</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(sRow, sIdx) in page.data.summaryRows" :key="sIdx">
+                  <td>{{ sRow.left ? sRow.left.subject_id : '' }}</td>
+                  <td class="cell-left">{{ sRow.left ? sRow.left.subject_name : '' }}</td>
+                  <td>{{ sRow.left ? sRow.left.theory : '' }}</td>
+                  <td>{{ sRow.left ? sRow.left.practice : '' }}</td>
+                  <td>{{ sRow.left ? sRow.left.credit : '' }}</td>
+                  <td>{{ sRow.left ? sRow.left.hours : '' }}</td>
+                  <template v-if="sRow.isTotalRow">
+                    <td colspan="2" class="cell-bold">รวม</td>
+                    <td class="cell-bold">{{ page.data.totals.theory }}</td>
+                    <td class="cell-bold">{{ page.data.totals.practice }}</td>
+                    <td class="cell-bold">{{ page.data.totals.credit }}</td>
+                    <td class="cell-bold">{{ page.data.totals.hours }}</td>
+                  </template>
+                  <template v-else>
+                    <td>{{ sRow.right ? sRow.right.subject_id : '' }}</td>
+                    <td class="cell-left">{{ sRow.right ? sRow.right.subject_name : '' }}</td>
+                    <td>{{ sRow.right ? sRow.right.theory : '' }}</td>
+                    <td>{{ sRow.right ? sRow.right.practice : '' }}</td>
+                    <td>{{ sRow.right ? sRow.right.credit : '' }}</td>
+                    <td>{{ sRow.right ? sRow.right.hours : '' }}</td>
+                  </template>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="pdf-formal-divider" />
+
+        <table class="pdf-formal-grid">
           <thead>
             <tr>
-              <th>{{ tr('รหัสวิชา', 'Code') }}</th>
-              <th>{{ tr('ชื่อวิชา', 'Subject') }}</th>
-              <th>{{ tr('ทฤษฎี', 'Theory') }}</th>
-              <th>{{ tr('ปฏิบัติ', 'Practice') }}</th>
-              <th>{{ tr('หน่วยกิต', 'Credit') }}</th>
-              <th>{{ tr('จัดแล้ว (คาบ)', 'Scheduled') }}</th>
+              <th class="col-day">วัน/คาบ/เวลา</th>
+              <th v-for="p in page.data.periods" :key="p.period">
+                <div class="pdf-period-num">{{ p.period }}</div>
+                <div v-if="p.time" class="pdf-period-time">{{ p.time }}</div>
+              </th>
             </tr>
           </thead>
-          <tbody><tr v-for="subject in summary(entry.rows)" :key="subject.subject_id">
-            <td>{{ subject.subject_id }}</td><td>{{ subject.subject_name }}</td><td>{{ subject.theory }}</td>
-            <td>{{ subject.practice }}</td><td>{{ subject.credit }}</td><td>{{ subject.count }}</td>
-          </tr></tbody>
-          <tfoot><tr><th colspan="5">{{ tr('รวมคาบเรียน', 'Total Periods') }}</th><td>{{ entry.rows.length }}</td></tr></tfoot>
+          <tbody>
+            <tr v-for="dayRow in page.data.dayRows" :key="dayRow.day">
+              <th class="col-day-label">{{ dayRow.label }}</th>
+              <td v-for="block in dayRow.blocks" :key="block.period" :colspan="block.span">
+                <div v-if="block.isBreak" class="pdf-cell-break">พัก</div>
+                <div v-else-if="block.lines.length" class="pdf-cell-lesson">
+                  <div v-for="(line, lIdx) in block.lines" :key="lIdx">{{ line }}</div>
+                </div>
+              </td>
+            </tr>
+          </tbody>
         </table>
-        <TimetableGrid :rows="entry.rows" :slots="slots" :mode="entry.mode" :names="names" :teachers="teachers" formal periods-only />
       </article>
     </div>
   </Teleport>
@@ -191,68 +266,137 @@ async function exportPdf() {
   pointer-events: none;
   z-index: -1;
   background: #fff;
-  color: #111;
+  color: #000;
   font-family: var(--font-table);
 }
-.pdf-stage-landscape .pdf-page { width: 1080px; }
-.pdf-stage-portrait .pdf-page { width: 760px; }
+.pdf-stage-landscape .pdf-page { width: 1120px; }
+.pdf-stage-portrait .pdf-page { width: 820px; }
 .pdf-page {
   background: #fff;
-  color: #111;
-  padding: 16px 20px;
+  color: #000;
+  padding: 14px 16px;
   box-sizing: border-box;
 }
-.pdf-page h1 {
-  text-align: center;
-  margin: 0 0 4px;
-  color: #111 !important;
-  font-size: 18px;
-  font-weight: 700;
+.pdf-formal-top {
+  display: grid;
+  grid-template-columns: 28% 72%;
+  align-items: stretch;
+  gap: 0;
 }
-.pdf-advisor {
+.pdf-formal-info {
+  padding: 6px 12px 6px 4px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.pdf-formal-title {
   text-align: center;
   margin: 0 0 10px;
-  color: #111 !important;
-  font-size: 12px;
-  font-weight: 600;
-}
-.pdf-summary {
-  border-collapse: collapse;
-  width: 78%;
-  margin: 0 auto 10px;
-  font-size: 11px;
+  color: #000 !important;
+  font-size: 17px;
+  font-weight: 700;
   line-height: 1.3;
+}
+.pdf-formal-meta {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 10px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #000;
+}
+.pdf-formal-meta dt {
+  font-weight: 700;
+  white-space: nowrap;
+  color: #000;
+}
+.pdf-formal-meta dd {
+  margin: 0;
+  color: #000;
+  overflow-wrap: anywhere;
+}
+.pdf-formal-summary-wrap {
+  min-width: 0;
+}
+.pdf-formal-summary {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 10.5px;
+  line-height: 1.25;
   text-align: center;
   background: #fff;
-  color: #111;
+  color: #000;
 }
-.pdf-summary th,
-.pdf-summary td {
-  border: 1px solid #111;
-  padding: 3px 6px;
+.pdf-formal-summary th,
+.pdf-formal-summary td {
+  border: 1px solid #000;
+  padding: 2.5px 4px;
   background: #fff;
-  color: #111;
+  color: #000;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
 }
-.pdf-page .timetable-grid {
-  min-width: 0;
+.pdf-formal-summary th { font-weight: 700; }
+.pdf-formal-summary .col-code { width: 10%; }
+.pdf-formal-summary .col-name { width: 26%; }
+.pdf-formal-summary .col-num { width: 3.5%; }
+.pdf-formal-summary .cell-left { text-align: left; }
+.pdf-formal-summary .cell-bold { font-weight: 700; }
+.pdf-formal-divider {
+  border-top: 3px double #000;
+  margin: 3px 0;
+}
+.pdf-formal-grid {
   width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
   font-size: 11px;
-  border-collapse: separate;
-  border-spacing: 0;
-  border-top: 1px solid #111;
-  border-left: 1px solid #111;
+  line-height: 1.35;
+  text-align: center;
   background: #fff;
-  color: #111;
+  color: #000;
 }
-.pdf-page .timetable-grid :is(td, th) {
-  border-width: 0 1px 1px 0;
-  border-style: solid;
-  border-color: #111;
+.pdf-formal-grid th,
+.pdf-formal-grid td {
+  border: 1px solid #000;
+  padding: 4px 3px;
   background: #fff;
-  color: #111;
-  padding: 4px;
+  color: #000;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
 }
-.pdf-page .timetable-grid td { height: 54px; }
-.pdf-page .grid-lesson,
-.pdf-page .grid-time { font-size: 10px; padding: 0; color: #111; }
+.pdf-formal-grid .col-day,
+.pdf-formal-grid .col-day-label {
+  width: 9.5%;
+  font-weight: 700;
+}
+.pdf-period-num {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.pdf-period-time {
+  font-size: 9.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  line-height: 1.2;
+}
+.pdf-formal-grid tbody td {
+  height: 70px;
+}
+.pdf-cell-break {
+  font-size: 12px;
+  font-weight: 400;
+}
+.pdf-cell-lesson {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 11px;
+  line-height: 1.25;
+}
 </style>
