@@ -314,11 +314,15 @@ h1, h2, h3 { color: #064e3b; line-height: 1.35; }
 
 :root[data-theme="dark"] .pdf-render-stage,
 :root[data-theme="dark"] .pdf-render-stage .pdf-page,
+:root[data-theme="dark"] .pdf-render-stage h1,
+:root[data-theme="dark"] .pdf-render-stage dt,
+:root[data-theme="dark"] .pdf-render-stage dd,
+:root[data-theme="dark"] .pdf-render-stage div,
 :root[data-theme="dark"] .pdf-render-stage th,
 :root[data-theme="dark"] .pdf-render-stage td {
   background: #ffffff !important;
-  color: #111111 !important;
-  border-color: #111111 !important;
+  color: #000000 !important;
+  border-color: #000000 !important;
 }
 
 :root[data-theme="dark"] .timetable-formal,

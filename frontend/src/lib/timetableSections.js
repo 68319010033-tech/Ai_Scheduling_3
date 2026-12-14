@@ -1,4 +1,4 @@
-import { dayName, modeLabel } from './preferences'
+import { dayName, modeLabel } from './preferences.js'
 
 export function timetableNames(tables) {
   return {

@@ -1,98 +1,233 @@
+// ส่งออกตารางเรียน Excel (.xlsx) รูปแบบทางการ (ไม่มีโลโก้) แยกชีตตามกลุ่มเรียน
+import { buildFormalSheetData } from './formalSheet.js'
+import { groupAdvisorInfo } from './timetableSections.js'
+
+const THIN = { style: 'thin', color: { argb: 'FF000000' } }
+const DOUBLE = { style: 'double', color: { argb: 'FF000000' } }
+const ALL_THIN = { top: THIN, bottom: THIN, left: THIN, right: THIN }
+
+function applyRangeBorder(sheet, rowNum, c1, c2, border = ALL_THIN) {
+  const row = sheet.getRow(rowNum)
+  for (let c = c1; c <= c2; c++) {
+    row.getCell(c).border = { ...(row.getCell(c).border ?? {}), ...border }
+  }
+}
+
+function setMergedCell(sheet, r1, c1, r2, c2, value, { font, alignment, border } = {}) {
+  if (r1 !== r2 || c1 !== c2) {
+    sheet.mergeCells(r1, c1, r2, c2)
+  }
+  const cell = sheet.getCell(r1, c1)
+  cell.value = value
+  if (font) cell.font = font
+  if (alignment) cell.alignment = alignment
+  if (border) {
+    for (let r = r1; r <= r2; r++) {
+      applyRangeBorder(sheet, r, c1, c2, border)
+    }
+  }
+}
+
 export async function createWorkbook(rows, tables, options = {}) {
   const { default: ExcelJS } = await import('exceljs')
   const workbook = new ExcelJS.Workbook()
-  const slots = new Map(tables.timeslot.map((slot) => [slot.timeslot_id, slot]))
-  const teachers = new Map((tables.teacher ?? []).map((teacher) => [teacher.teacher_id, teacher.teacher_name]))
-  const subjects = new Map(tables.subject.map((subject) => [subject.subject_id, subject]))
-  const days = Object.entries({ Mon: 'จันทร์', Tue: 'อังคาร', Wed: 'พุธ', Thu: 'พฤหัสบดี', Fri: 'ศุกร์' })
-  const periods = [...new Set(tables.timeslot.map((slot) => Number(slot.period)))].sort((a, b) => a - b)
-  const timetableWidth = periods.length + 1
   const sheetNames = new Set()
   const filterAdvisorId = String(options.advisorId ?? '').trim()
 
-  for (const group of tables.student_group) {
-    const lessons = rows.filter((row) => row.group_id === group.group_id)
+  for (const group of tables.student_group ?? []) {
+    const lessons = rows.filter((row) => String(row.group_id) === String(group.group_id))
     if (!lessons.length) continue
-    const advId = String(group.advisor_id ?? group.advisor ?? lessons.find((r) => r.advisor_id)?.advisor_id ?? '').trim()
-    if (filterAdvisorId && advId !== filterAdvisorId) continue
-    const advName = String(group.advisor_name ?? teachers.get(advId) ?? lessons.find((r) => r.advisor_name)?.advisor_name ?? '').trim()
-    const advisorText = [advId, advName].filter(Boolean).join(' — ')
-    const base = group.group_id.replace(/[\\/*?:\[\]]/g, '_').replace(/^'+|'+$/g, '') || 'กลุ่ม'
+    const advInfo = groupAdvisorInfo(tables, group.group_id, lessons)
+    if (filterAdvisorId && advInfo?.advisorId !== filterAdvisorId) continue
+
+    const data = buildFormalSheetData({ rows, tables, mode: 'group', id: group.group_id })
+    const P = data.periods.length
+    const MICRO = 4
+    const totalCols = (P + 1) * MICRO
+
+    const base = String(group.group_id).replace(/[\\/*?:\[\]]/g, '_').replace(/^'+|'+$/g, '') || 'กลุ่ม'
     let name = base.slice(0, 31)
     for (let suffix = 2; sheetNames.has(name.toLowerCase()) || /^history$/i.test(name); suffix++) {
       const label = `-${suffix}`
       name = base.slice(0, 31 - label.length) + label
     }
     sheetNames.add(name.toLowerCase())
+
     const sheet = workbook.addWorksheet(name, {
-      pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 1 },
+      pageSetup: {
+        paperSize: 9,
+        orientation: 'landscape',
+        fitToPage: true,
+        fitToWidth: 1,
+        fitToHeight: 1,
+        horizontalCentered: true,
+        margins: { left: 0.3, right: 0.3, top: 0.35, bottom: 0.35, header: 0.15, footer: 0.15 },
+      },
+      views: [{ showGridLines: true }],
     })
-    for (let col = 1; col <= timetableWidth; col++) sheet.getColumn(col).width = col === 1 ? 18 : 16
-    sheet.mergeCells(1, 1, 1, timetableWidth)
-    sheet.getCell('A1').value = `ตารางเรียน ${group.group_id} · ${group.group_name}`
-    sheet.getRow(1).height = 34
-    let advisorRowNumber = 0
-    if (advisorText) {
-      const advRow = sheet.addRow([`ครูที่ปรึกษา: ${advisorText}`])
-      advisorRowNumber = advRow.number
-      sheet.mergeCells(advisorRowNumber, 1, advisorRowNumber, timetableWidth)
-      advRow.height = 24
+
+    for (let c = 1; c <= totalCols; c++) {
+      sheet.getColumn(c).width = 3.5
     }
-    const summary = sheet.addRow(['รหัสวิชา', 'ชื่อวิชา', '', '', 'ทฤษฎี', 'ปฏิบัติ', 'หน่วยกิต', 'จัดแล้ว (คาบ)'])
-    const subjectCounts = new Map()
-    const grid = new Map()
-    for (const lesson of lessons) {
-      subjectCounts.set(lesson.subject_id, (subjectCounts.get(lesson.subject_id) ?? 0) + 1)
-      const slot = slots.get(lesson.timeslot_id)
-      grid.set(`${slot.day}|${Number(slot.period)}`, lesson)
+
+    // โครงสร้างคอลัมน์ส่วนหัว (ซ้าย = ข้อมูลกลุ่มเรียน ไม่มีโลโก้, ขวา = สรุปรายวิชา 2 ฝั่ง)
+    const leftCols = P >= 8 ? 12 : 8
+    const remCols = totalCols - leftCols
+    const halfCols = Math.floor(remCols / 2)
+    const codeSpan = Math.min(4, Math.max(2, Math.floor(halfCols * 0.2)))
+    const nameSpan = halfCols - codeSpan - 4
+
+    const halfLayout = (startCol) => {
+      const codeEnd = startCol + codeSpan - 1
+      const nameStart = codeEnd + 1
+      const nameEnd = nameStart + nameSpan - 1
+      const thCol = nameEnd + 1
+      const prCol = thCol + 1
+      const crCol = prCol + 1
+      const hrCol = crCol + 1
+      return { codeStart: startCol, codeEnd, nameStart, nameEnd, thCol, prCol, crCol, hrCol }
     }
-    sheet.mergeCells(summary.number, 2, summary.number, 4)
-    for (const [id, count] of [...subjectCounts].sort(([a], [b]) => a.localeCompare(b))) {
-      const subject = subjects.get(id)
-      const line = sheet.addRow([id, subject.subject_name, '', '', Number(subject.theory), Number(subject.practice), subject.credit, count])
-      sheet.mergeCells(line.number, 2, line.number, 4)
-      line.height = 30
-    }
-    const total = sheet.addRow(['รวมคาบเรียน', '', '', '', '', '', '', lessons.length])
-    sheet.addRow([])
-    const gridHeader = sheet.addRow(['วัน / คาบ', ...periods.map((period) => `คาบ ${period}`)])
-    for (const [day, title] of days) {
-      if (!tables.timeslot.some((slot) => slot.day === day)) continue
-      const line = sheet.addRow([title])
-      line.height = 80
-      for (let i = 0; i < periods.length; i++) {
-        const period = periods[i]
-        const lesson = grid.get(`${day}|${period}`)
-        if (period === 5) { line.getCell(i + 2).value = 'พัก'; continue }
-        if (!lesson) continue
-        let end = i
-        while (end + 1 < periods.length && periods[end + 1] === periods[end] + 1 && periods[end + 1] !== 5) {
-          const next = grid.get(`${day}|${periods[end + 1]}`)
-          if (next?.subject_id !== lesson.subject_id || next.teacher_id !== lesson.teacher_id || next.room_id !== lesson.room_id) break
-          end++
-        }
-        if (end > i) sheet.mergeCells(line.number, i + 2, line.number, end + 2)
-        line.getCell(i + 2).value = `${lesson.subject_id}\n${subjects.get(lesson.subject_id).subject_name}\n${teachers.get(lesson.teacher_id) || '—'}\n${lesson.room_id || '—'}`
-        i = end
+
+    const leftHalf = halfLayout(leftCols + 1)
+    const rightHalf = halfLayout(leftCols + 1 + halfCols)
+    const topRows = data.summaryRowCount + 1
+
+    // ส่วนหัวซ้าย: ชื่อตาราง + รายละเอียดกลุ่มเรียน (ไม่มีโลโก้)
+    setMergedCell(sheet, 1, 1, 2, leftCols, data.title, {
+      font: { name: 'Sarabun', size: 15, bold: true },
+      alignment: { vertical: 'middle', horizontal: 'center', wrapText: true },
+    })
+
+    data.metaRows.forEach((meta, idx) => {
+      const r = 3 + idx
+      if (r > topRows) return
+      setMergedCell(sheet, r, 1, r, 4, meta.label, {
+        font: { name: 'Sarabun', size: 11, bold: true },
+        alignment: { vertical: 'middle', horizontal: 'left' },
+      })
+      setMergedCell(sheet, r, 5, r, leftCols, meta.value, {
+        font: { name: 'Sarabun', size: 11 },
+        alignment: { vertical: 'middle', horizontal: 'left', wrapText: true },
+      })
+    })
+
+    // ส่วนหัวขวา: ตารางสรุปรายวิชา 2 ฝั่ง (รหัสวิชา | ชื่อวิชา | ท | ป | น | ช)
+    const drawHalfHeader = (hl) => {
+      const headerStyle = {
+        font: { name: 'Sarabun', size: 11, bold: true },
+        alignment: { vertical: 'middle', horizontal: 'center' },
+        border: ALL_THIN,
       }
+      setMergedCell(sheet, 1, hl.codeStart, 1, hl.codeEnd, 'รหัสวิชา', headerStyle)
+      setMergedCell(sheet, 1, hl.nameStart, 1, hl.nameEnd, 'ชื่อวิชา', headerStyle)
+      setMergedCell(sheet, 1, hl.thCol, 1, hl.thCol, 'ท', headerStyle)
+      setMergedCell(sheet, 1, hl.prCol, 1, hl.prCol, 'ป', headerStyle)
+      setMergedCell(sheet, 1, hl.crCol, 1, hl.crCol, 'น', headerStyle)
+      setMergedCell(sheet, 1, hl.hrCol, 1, hl.hrCol, 'ช', headerStyle)
     }
-    const width = Math.max(8, timetableWidth)
-    sheet.pageSetup.printArea = `A1:${sheet.getRow(sheet.rowCount).getCell(width).address}`
-    for (let index = 1; index <= sheet.rowCount; index++) {
-      const line = sheet.getRow(index)
-      const heading = [1, summary.number, gridHeader.number].includes(index)
-      const columns = index >= gridHeader.number || index === 1 || index === advisorRowNumber ? timetableWidth : 8
-      for (let col = 1; col <= columns; col++) {
-        const cell = line.getCell(col)
-        cell.font = { name: 'Sarabun', size: index === 1 ? 16 : index === advisorRowNumber ? 12 : 11, bold: heading }
-        cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }
-        if (index >= gridHeader.number || (index >= summary.number && index <= total.number)) {
-          const edge = { style: 'thin', color: { argb: 'FF000000' } }
-          cell.border = { top: edge, bottom: edge, left: edge, right: edge }
-        }
+    drawHalfHeader(leftHalf)
+    drawHalfHeader(rightHalf)
+    sheet.getRow(1).height = 22
+
+    const drawSubjectCells = (rowNum, hl, subj) => {
+      const centerStyle = {
+        font: { name: 'Sarabun', size: 10.5 },
+        alignment: { vertical: 'middle', horizontal: 'center' },
+        border: ALL_THIN,
       }
+      const nameStyle = {
+        font: { name: 'Sarabun', size: 10.5 },
+        alignment: { vertical: 'middle', horizontal: 'left', wrapText: true },
+        border: ALL_THIN,
+      }
+      setMergedCell(sheet, rowNum, hl.codeStart, rowNum, hl.codeEnd, subj ? subj.subject_id : '', centerStyle)
+      setMergedCell(sheet, rowNum, hl.nameStart, rowNum, hl.nameEnd, subj ? subj.subject_name : '', nameStyle)
+      setMergedCell(sheet, rowNum, hl.thCol, rowNum, hl.thCol, subj ? subj.theory : '', centerStyle)
+      setMergedCell(sheet, rowNum, hl.prCol, rowNum, hl.prCol, subj ? subj.practice : '', centerStyle)
+      setMergedCell(sheet, rowNum, hl.crCol, rowNum, hl.crCol, subj ? subj.credit : '', centerStyle)
+      setMergedCell(sheet, rowNum, hl.hrCol, rowNum, hl.hrCol, subj ? subj.hours : '', centerStyle)
     }
+
+    data.summaryRows.forEach((sRow, idx) => {
+      const rowNum = 2 + idx
+      sheet.getRow(rowNum).height = 20
+      drawSubjectCells(rowNum, leftHalf, sRow.left)
+      if (sRow.isTotalRow) {
+        const totalStyle = {
+          font: { name: 'Sarabun', size: 11, bold: true },
+          alignment: { vertical: 'middle', horizontal: 'center' },
+          border: ALL_THIN,
+        }
+        setMergedCell(sheet, rowNum, rightHalf.codeStart, rowNum, rightHalf.nameEnd, 'รวม', totalStyle)
+        setMergedCell(sheet, rowNum, rightHalf.thCol, rowNum, rightHalf.thCol, data.totals.theory, totalStyle)
+        setMergedCell(sheet, rowNum, rightHalf.prCol, rowNum, rightHalf.prCol, data.totals.practice, totalStyle)
+        setMergedCell(sheet, rowNum, rightHalf.crCol, rowNum, rightHalf.crCol, data.totals.credit, totalStyle)
+        setMergedCell(sheet, rowNum, rightHalf.hrCol, rowNum, rightHalf.hrCol, data.totals.hours, totalStyle)
+      } else {
+        drawSubjectCells(rowNum, rightHalf, sRow.right)
+      }
+    })
+
+    // เส้นคั่นคู่ระหว่างส่วนหัวกับตารางเรียนรายสัปดาห์
+    for (let c = 1; c <= totalCols; c++) {
+      const cell = sheet.getRow(topRows).getCell(c)
+      cell.border = { ...(cell.border ?? {}), bottom: DOUBLE }
+    }
+
+    // แถวหัวตารางเรียน: วัน/คาบ/เวลา + หมายเลขคาบและช่วงเวลา
+    const gridHeaderRow = topRows + 1
+    sheet.getRow(gridHeaderRow).height = 34
+    setMergedCell(sheet, gridHeaderRow, 1, gridHeaderRow, MICRO, 'วัน/คาบ/เวลา', {
+      font: { name: 'Sarabun', size: 11, bold: true },
+      alignment: { vertical: 'middle', horizontal: 'center', wrapText: true },
+      border: ALL_THIN,
+    })
+
+    data.periods.forEach((p, idx) => {
+      const c1 = (idx + 1) * MICRO + 1
+      const c2 = c1 + MICRO - 1
+      const label = p.time
+        ? {
+            richText: [
+              { text: `${p.period}\n`, font: { name: 'Sarabun', size: 11, bold: true } },
+              { text: p.time, font: { name: 'Sarabun', size: 9.5, bold: true } },
+            ],
+          }
+        : `${p.period}`
+      setMergedCell(sheet, gridHeaderRow, c1, gridHeaderRow, c2, label, {
+        font: { name: 'Sarabun', size: 11, bold: true },
+        alignment: { vertical: 'middle', horizontal: 'center', wrapText: true },
+        border: ALL_THIN,
+      })
+    })
+
+    // แถวตารางแต่ละวัน (วันจันทร์ – วันศุกร์)
+    data.dayRows.forEach((dayRow, dIdx) => {
+      const rowNum = gridHeaderRow + 1 + dIdx
+      sheet.getRow(rowNum).height = 68
+      setMergedCell(sheet, rowNum, 1, rowNum, MICRO, dayRow.label, {
+        font: { name: 'Sarabun', size: 11.5, bold: true },
+        alignment: { vertical: 'middle', horizontal: 'center' },
+        border: ALL_THIN,
+      })
+
+      let periodCursor = 0
+      for (const block of dayRow.blocks) {
+        const c1 = (periodCursor + 1) * MICRO + 1
+        const c2 = (periodCursor + block.span) * MICRO + MICRO
+        const text = block.isBreak ? 'พัก' : block.lines.join('\n')
+        setMergedCell(sheet, rowNum, c1, rowNum, c2, text, {
+          font: { name: 'Sarabun', size: block.isBreak ? 11.5 : 10.5 },
+          alignment: { vertical: 'middle', horizontal: 'center', wrapText: true },
+          border: ALL_THIN,
+        })
+        periodCursor += block.span
+      }
+    })
+
+    sheet.pageSetup.printArea = `A1:${sheet.getRow(sheet.rowCount).getCell(totalCols).address}`
   }
+
   return workbook
 }
 
