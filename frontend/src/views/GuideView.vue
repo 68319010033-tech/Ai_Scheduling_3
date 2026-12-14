@@ -1,6 +1,6 @@
 <script setup>
 import { computed, useTemplateRef } from 'vue'
-import { ArrowRight, BookOpen, CalendarDays, Cpu, Download, Eye, FileText, ShieldCheck, UploadCloud } from 'lucide-vue-next'
+import { ArrowRight, BookOpen, CalendarDays, Cpu, Dices, Download, Eye, FileText, ShieldCheck, UploadCloud } from 'lucide-vue-next'
 import SampleFilesModal from '../components/SampleFilesModal.vue'
 import { tr, typeLabel } from '../lib/preferences'
 import { TYPES } from '../lib/schema'
@@ -37,11 +37,11 @@ const steps = computed(() => [
     title: tr('เลือกเงื่อนไขและเริ่มจัดตาราง', 'Choose rules and generate'),
     icon: Cpu,
     action: tr('ไปหน้าจัดตาราง', 'Open Generate'),
-    description: tr('กำหนดเงื่อนไขให้ระบบค้นหาตารางที่เหมาะสม', 'Choose rules and let the solver find a timetable.'),
+    description: tr('กำหนดเงื่อนไขและค่า Seed ให้ระบบค้นหาตารางที่เหมาะสม', 'Choose rules and solver seed to generate an optimal timetable.'),
     instructions: [
       tr('เลือกเงื่อนไขพิเศษ A–E ได้อิสระ (0–5 ข้อ) และเพิ่มเงื่อนไขเพิ่มเติมเองได้ตามต้องการ', 'Select any special rules A–E (0–5) and optionally add custom constraints.'),
-      tr('กด “เริ่มจัดตาราง” และติดตามสถานะการประมวลผล', 'Start generation and follow the processing status.'),
-      tr('เมื่อสำเร็จ ให้กด “ดูตารางเรียน”', 'Open the timetable when the job succeeds.'),
+      tr('ตั้งค่า “Seed ของ AI” ในการ์ดการประมวลผล — พิมพ์เลขเอง กด “สุ่มเลข” หรือเลือก “สุ่มทุกครั้ง”', 'Configure the “AI Solver Seed” in the processing card — enter a number, roll one, or choose Random.'),
+      tr('กด “เริ่มจัดตาราง” ติดตามสถานะการประมวลผล และเมื่อสำเร็จให้กด “ดูตารางเรียน”', 'Click “Start Scheduling”, follow progress, and open the timetable once done.'),
     ],
   },
   {
@@ -64,8 +64,8 @@ const steps = computed(() => [
     description: tr('ตรวจผลและดาวน์โหลดไฟล์ที่ต้องการ', 'Review validation and download your files.'),
     instructions: [
       tr('ตรวจให้แน่ใจว่าผลขึ้นว่า “พร้อมส่งออก”', 'Make sure validation shows the timetable is ready.'),
-      tr('เลือก output.csv สำหรับส่งผล หรือ Excel และ Word สำหรับแก้ไขต่อ (รองรับกรองตามครูที่ปรึกษา)', 'Choose output.csv for submission, or Excel and Word for editing (with advisor info & filtering).'),
-      tr('สำหรับ PDF เลือกกลุ่มเรียน ครู หรือห้อง แล้วกดดาวน์โหลด PDF ลงเครื่องโดยตรง', 'For PDF, select groups, teachers or rooms and click Download PDF directly.'),
+      tr('เลือก output.csv สำหรับส่งผล หรือเลือก Excel, Word และ PDF โดยกดเลือกกลุ่มเรียน ครู หรือห้อง (กรองตามครูที่ปรึกษาได้) ในหน้าต่างเลือกตาราง', 'Choose output.csv for submission, or Excel, Word, and PDF to pick groups, teachers, or rooms (filterable by advisor) in the export dialog.'),
+      tr('ไฟล์ Excel, Word และ PDF จะดาวน์โหลดลงเครื่องโดยตรงในรูปแบบตารางเรียนทางการพร้อมสรุปรายวิชา', 'Excel, Word, and PDF files download directly in formal timetable layout with subject summaries.'),
     ],
   },
 ])
@@ -132,6 +132,34 @@ const steps = computed(() => [
                   </span>
                   <span class="shrink-0 text-[11px] font-semibold text-primary-700">{{ tr('ตัวอย่าง', 'Sample') }}</span>
                 </button>
+              </li>
+            </ul>
+          </div>
+          <div v-if="step.path === '/generate'" class="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm">
+            <p class="flex items-center gap-1.5 font-bold text-primary-900">
+              <Dices class="size-4 shrink-0 text-primary-700" aria-hidden="true" />
+              {{ tr('Seed คืออะไร? และใช้อย่างไร?', 'What is Seed & how to use it?') }}
+            </p>
+            <p class="mt-1.5 leading-relaxed text-slate-700">
+              {{ tr(
+                'Seed คือ “ตัวเลขเริ่มต้น” ที่ใช้กำหนดแนวทางการจัดตารางของ AI (เหมือนเลขสูตรประจำตาราง) เพื่อควบคุมว่าจะให้ AI จัดออกมาเหมือนเดิมเป๊ะ หรือลองจัดรูปแบบใหม่ที่ยังผ่านทุกเงื่อนไข 100%',
+                'A Seed is the starting number that guides how the AI explores valid timetables — letting you either reproduce the exact same schedule or generate alternative valid layouts.'
+              ) }}
+            </p>
+            <ul class="mt-2 space-y-1.5 text-xs leading-relaxed text-slate-700">
+              <li>
+                <strong>{{ tr('• โหมดกำหนดเอง (Fixed):', '• Fixed Mode:') }}</strong>
+                {{ tr(
+                  ' พิมพ์ตัวเลข 0 – 2,147,483,647 (ค่าเริ่มต้น 1) หรือกดปุ่ม “สุ่มเลข” — ถ้าใช้ข้อมูล เงื่อนไข และเลข Seed เดิม จะได้ตารางเหมือนเดิมทุกครั้ง เหมาะสำหรับตรวจสอบย้อนหลัง',
+                  ' Enter an integer (0–2,147,483,647, default 1) or click “Roll” — the same dataset, rules, and seed always reproduce the exact same timetable.'
+                ) }}
+              </li>
+              <li>
+                <strong>{{ tr('• โหมดสุ่มทุกครั้ง (Random):', '• Random Mode:') }}</strong>
+                {{ tr(
+                  ' เปลี่ยนเป็น “สุ่มทุกครั้ง” เพื่อให้ AI สุ่มเลข Seed ใหม่ทุกรอบที่กดจัดตาราง เหมาะเวลาอยากลองดูตารางรูปแบบอื่น โดยเลข Seed ที่สุ่มได้จะแสดงอยู่บนหน้าตารางเรียนให้เก็บไว้ใช้ซ้ำได้',
+                  ' Select “Random” to roll a fresh seed on every run for alternative layouts. The used seed is displayed on the Timetable page so you can reuse it anytime.'
+                ) }}
               </li>
             </ul>
           </div>
