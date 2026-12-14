@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import express from 'express'
 import { AppError } from '../lib/errors.js'
 import { newId } from '../lib/store.js'
@@ -6,6 +7,47 @@ import { normalizeCustomConstraintsList } from '../lib/customConstraints.js'
 import { validateDatasetTables } from '../lib/datasetService.js'
 import { computeScheduleAnalytics, validateScheduleRows } from '../lib/validator.js'
 import { runPythonWorker } from '../lib/solverRunner.js'
+
+export const SEED_MIN = 0
+export const SEED_MAX = 2147483647
+export const DEFAULT_SEED = 1
+
+function parseSeedInput(rawSeed, rawSeedMode) {
+  const modeStr = String(rawSeedMode ?? '').trim().toLowerCase()
+  const seedStr = rawSeed === undefined || rawSeed === null ? '' : String(rawSeed).trim()
+
+  if (modeStr === 'random' || seedStr.toLowerCase() === 'random') {
+    return {
+      seed: crypto.randomInt(1, SEED_MAX + 1),
+      seedMode: 'random',
+    }
+  }
+
+  if (seedStr === '') {
+    return { seed: DEFAULT_SEED, seedMode: 'fixed' }
+  }
+
+  if (!/^-?\d+$/.test(seedStr)) {
+    throw new AppError(
+      400,
+      'INVALID_SEED',
+      `ค่า seed ต้องเป็นจำนวนเต็มตั้งแต่ ${SEED_MIN} ถึง ${SEED_MAX} หรือ "random"`,
+      { minSeed: SEED_MIN, maxSeed: SEED_MAX, received: rawSeed }
+    )
+  }
+
+  const parsed = Number(seedStr)
+  if (!Number.isSafeInteger(parsed) || parsed < SEED_MIN || parsed > SEED_MAX) {
+    throw new AppError(
+      400,
+      'INVALID_SEED',
+      `ค่า seed ต้องอยู่ระหว่าง ${SEED_MIN} ถึง ${SEED_MAX}`,
+      { minSeed: SEED_MIN, maxSeed: SEED_MAX, received: rawSeed }
+    )
+  }
+
+  return { seed: parsed, seedMode: 'fixed' }
+}
 
 export function createSolveJobsRouter({ config, store, requireAuth }) {
   const router = express.Router()
@@ -35,6 +77,7 @@ export function createSolveJobsRouter({ config, store, requireAuth }) {
       solverStatus: job.solverStatus || null,
       solver: job.solver || 'OR-Tools CP-SAT',
       seed: job.seed,
+      seedMode: job.seedMode || 'fixed',
       rules: ruleIdsToMap(job.enabledRuleIds),
       enabledRuleIds: job.enabledRuleIds || [],
       enabledCodes: job.enabledCodes || [],
@@ -76,6 +119,7 @@ export function createSolveJobsRouter({ config, store, requireAuth }) {
       enabledCodes,
       customConstraints,
       seed,
+      seedMode,
       timeLimitSec,
       workers,
     } = entry
@@ -150,6 +194,7 @@ export function createSolveJobsRouter({ config, store, requireAuth }) {
           datasetName: datasetSnapshot.datasetName,
           datasetVersion: datasetSnapshot.datasetVersion,
           seed,
+          seedMode: seedMode || 'fixed',
           solver: result.solver || 'OR-Tools CP-SAT',
           strategy: result.strategy || 'block-packed-soft',
           solverStatus: result.status,
@@ -310,7 +355,7 @@ export function createSolveJobsRouter({ config, store, requireAuth }) {
           ? normalizeCustomConstraintsList(req.body.customConstraints, { tables: dataset.tables })
           : structuredClone(dataset.customConstraints || [])
 
-      const seed = Number.isInteger(Number(req.body?.seed)) ? Number(req.body.seed) : 1
+      const { seed, seedMode } = parseSeedInput(req.body?.seed, req.body?.seedMode)
       const timeLimitSec = Math.min(
         300,
         Math.max(1, Number(req.body?.timeLimitSec || config.solverTimeLimitSec))
@@ -330,6 +375,7 @@ export function createSolveJobsRouter({ config, store, requireAuth }) {
         solverStatus: null,
         solver: 'OR-Tools CP-SAT',
         seed,
+        seedMode,
         timeLimitSec,
         workers,
         enabledRuleIds,
@@ -370,6 +416,7 @@ export function createSolveJobsRouter({ config, store, requireAuth }) {
         enabledCodes,
         customConstraints,
         seed,
+        seedMode,
         timeLimitSec,
         workers,
       })

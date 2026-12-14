@@ -86,10 +86,13 @@ test('Public sample files guide modal, advisor filtering/exports, and manual cus
     assert.match(String(sampleCsvRes.data), /teacher_id,teacher_name,role/)
     assert.match(String(sampleCsvRes.data), /NT01/)
 
-    // Verify rules endpoint exposes customConstraintTypes metadata
+    // Verify rules endpoint exposes customConstraintTypes & seedOptions metadata
     const rulesRes = await client('GET', '/api/rules')
     assert.equal(rulesRes.status, 200)
     assert.equal(rulesRes.data.customConstraintTypes.length, 5)
+    assert.equal(rulesRes.data.seedOptions.defaultSeed, 1)
+    assert.equal(rulesRes.data.seedOptions.maxSeed, 2147483647)
+    assert.equal(rulesRes.data.seedOptions.supportsRandom, true)
 
     // Register & import the 7 sample files returned by /api/datasets/samples
     const reg = await client('POST', '/api/auth/register', {
@@ -297,7 +300,7 @@ test('Public sample files guide modal, advisor filtering/exports, and manual cus
     assert.equal(repRes.data.advisors.length, 2)
     assert.equal(repRes.data.customConstraints.length, 5)
 
-    // 6d. HTML export shows advisor name, supports view=advisor and advisorId filter
+    // 6d. HTML export shows advisor name, seed, supports view=advisor and advisorId filter
     const htmlAdv = await client(
       'GET',
       `/api/schedules/${scheduleId}/export?format=html&view=advisor&advisorId=NT01`
@@ -305,7 +308,62 @@ test('Public sample files guide modal, advisor filtering/exports, and manual cus
     assert.equal(htmlAdv.status, 200)
     assert.match(String(htmlAdv.data), /ครูสมชาย ใจดี/)
     assert.match(String(htmlAdv.data), /กรองตามครูที่ปรึกษา/)
+    assert.match(String(htmlAdv.data), /Seed:\s*1/)
     assert.doesNotMatch(String(htmlAdv.data), /กลุ่ม NG02/)
+
+    // 7. Custom seed validation & random seed support
+    const badSeedNeg = await client('POST', '/api/solve-jobs', { datasetId, rules: [], seed: -5 })
+    assert.equal(badSeedNeg.status, 400)
+    assert.equal(badSeedNeg.data.error?.code || badSeedNeg.data.code, 'INVALID_SEED')
+
+    const badSeedBig = await client('POST', '/api/solve-jobs', {
+      datasetId,
+      rules: [],
+      seed: 99999999999,
+    })
+    assert.equal(badSeedBig.status, 400)
+
+    const badSeedStr = await client('POST', '/api/solve-jobs', {
+      datasetId,
+      rules: [],
+      seed: 'not-a-number',
+    })
+    assert.equal(badSeedStr.status, 400)
+
+    const emptySeedJob = await client('POST', '/api/solve-jobs', { datasetId, rules: [], seed: '' })
+    assert.equal(emptySeedJob.status, 202)
+    assert.equal(emptySeedJob.data.seed, 1)
+    assert.equal(emptySeedJob.data.seedMode, 'fixed')
+    await pollJob(client, emptySeedJob.data.jobId)
+
+    const customSeedJob = await client('POST', '/api/solve-jobs', {
+      datasetId,
+      rules: ['A', 'B'],
+      seed: '42',
+    })
+    assert.equal(customSeedJob.status, 202)
+    assert.equal(customSeedJob.data.seed, 42)
+    assert.equal(customSeedJob.data.seedMode, 'fixed')
+    const customDone = await pollJob(client, customSeedJob.data.jobId)
+    assert.equal(customDone.status, 'succeeded')
+
+    const randomSeedJob = await client('POST', '/api/solve-jobs', {
+      datasetId,
+      rules: ['A', 'B'],
+      seed: 'random',
+    })
+    assert.equal(randomSeedJob.status, 202)
+    assert.equal(randomSeedJob.data.seedMode, 'random')
+    assert.ok(
+      Number.isInteger(randomSeedJob.data.seed) &&
+        randomSeedJob.data.seed >= 1 &&
+        randomSeedJob.data.seed <= 2147483647
+    )
+    const randDone = await pollJob(client, randomSeedJob.data.jobId)
+    assert.equal(randDone.status, 'succeeded')
+    const randSch = await client('GET', `/api/schedules/${randDone.scheduleId}`)
+    assert.equal(randSch.data.seed, randomSeedJob.data.seed)
+    assert.equal(randSch.data.seedMode, 'random')
   } finally {
     await new Promise((resolve) => server.close(resolve))
   }

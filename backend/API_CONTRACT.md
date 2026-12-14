@@ -193,3 +193,13 @@ Returns a **complete, immediately importable & solvable 7-file sample dataset** 
 ### Solving, Validation & Manual Editing
 - `POST /api/solve-jobs` automatically uses the dataset's enabled `customConstraints` (or overrides with inline `req.body.customConstraints`).
 - CP-SAT (`worker/solve.py`), the independent JS validator (`CUSTOM` rule entry), and drag-and-drop manual editing (`available-slots` + `edit`) all enforce active custom constraints consistently.
+
+---
+
+## 12. Custom Seed (`POST /api/solve-jobs`)
+
+- **Metadata (`GET /api/rules`):** Returns `seedOptions: { defaultSeed: 1, minSeed: 0, maxSeed: 2147483647, supportsRandom: true }`.
+- **Fixed custom seed:** Pass `{ datasetId, rules, seed: 42 }` (accepts integer or numeric string `"42"`, range `0..2147483647`). Empty/omitted `seed` defaults safely to `1`.
+- **Random seed:** Pass `{ datasetId, rules, seed: "random" }` or `{ seedMode: "random" }`. Backend rolls a 32-bit seed (`1..2147483647`) and returns `{ seed, seedMode: "random" }` on both the solve job and saved schedule so the user can reproduce it later.
+- **Validation:** Invalid or out-of-range values (`-1`, `1.5`, `"abc"`, `> 2147483647`) return HTTP `400` with `code: "INVALID_SEED"`.
+- **Reproducibility:** Same dataset + same rules + same `seed` produces the exact same schedule; different seeds produce alternative valid `OPTIMAL` layouts. The used `seed` is shown in `GET /api/schedules/:id`, `format=report`, and `format=html`.

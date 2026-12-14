@@ -30,6 +30,7 @@ function summarizeSchedule(s) {
     datasetName: s.datasetName,
     datasetVersion: s.datasetVersion,
     seed: s.seed,
+    seedMode: s.seedMode || 'fixed',
     solver: s.solver,
     strategy: s.strategy || 'block-packed-soft',
     solverStatus: s.solverStatus,

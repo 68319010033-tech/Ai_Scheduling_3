@@ -12,6 +12,12 @@ export function createRulesRouter() {
       optional: OPTIONAL_RULES,
       rules: [...MANDATORY_RULES, ...OPTIONAL_RULES],
       customConstraintTypes: CUSTOM_CONSTRAINT_TYPES,
+      seedOptions: {
+        defaultSeed: 1,
+        minSeed: 0,
+        maxSeed: 2147483647,
+        supportsRandom: true,
+      },
     })
   })
 

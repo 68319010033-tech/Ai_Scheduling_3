@@ -300,7 +300,7 @@ export function renderScheduleHtml({
     <div>
       <h1 style="margin:0;font-size:20px;">${esc(schedule.name)}</h1>
       <div style="color:#4b5563;margin-top:4px;">
-        Solver: ${esc(schedule.solver)} (${esc(schedule.solverStatus)}) · เวลาคำนวณ ${esc(schedule.elapsedMs)} ms · เงื่อนไข: ${esc(enabledCodes)}
+        Solver: ${esc(schedule.solver)} (${esc(schedule.solverStatus)}) · Seed: ${esc(schedule.seed ?? 1)} · เวลาคำนวณ ${esc(schedule.elapsedMs)} ms · เงื่อนไข: ${esc(enabledCodes)}
         <span class="badge ${validation?.valid ? 'ok' : 'bad'}">${validation?.valid ? 'ผ่านการตรวจสอบ 100% (0 ข้อผิดพลาด)' : `พบข้อผิดพลาด ${validation?.totalViolations ?? 0} ข้อ`}</span>
       </div>
     </div>
