@@ -1,5 +1,6 @@
 import express from 'express'
 import { MANDATORY_RULES, OPTIONAL_RULES } from '../lib/rulesCatalog.js'
+import { CUSTOM_CONSTRAINT_TYPES } from '../lib/customConstraints.js'
 
 export function createRulesRouter() {
   const router = express.Router()
@@ -10,6 +11,7 @@ export function createRulesRouter() {
       mandatory: MANDATORY_RULES,
       optional: OPTIONAL_RULES,
       rules: [...MANDATORY_RULES, ...OPTIONAL_RULES],
+      customConstraintTypes: CUSTOM_CONSTRAINT_TYPES,
     })
   })
 

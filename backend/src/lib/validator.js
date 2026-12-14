@@ -1,4 +1,5 @@
 import { MANDATORY_RULES, OPTIONAL_RULES } from './rulesCatalog.js'
+import { validateCustomConstraintsRows } from './customConstraints.js'
 
 function toInt(v) {
   const n = Number.parseInt(String(v ?? '').trim(), 10)
@@ -22,7 +23,13 @@ function makeRuleResult(meta, enabled, violations) {
 /**
  * Independently verify every period row of a schedule against AI60-03 H1-H8 and enabled A-E rules.
  */
-export function validateScheduleRows({ tables, decisions = {}, rulesMap = {}, rows = [] }) {
+export function validateScheduleRows({
+  tables,
+  decisions = {},
+  rulesMap = {},
+  customConstraints = [],
+  rows = [],
+}) {
   const teachers = new Map(
     (tables?.teacher?.rows || []).map((r) => [
       String(r.teacher_id || '').trim(),
@@ -332,11 +339,18 @@ export function validateScheduleRows({ tables, decisions = {}, rulesMap = {}, ro
     'block.consecutive_practice': vE,
   }
 
+  const customCheck = validateCustomConstraintsRows({
+    constraints: customConstraints,
+    tables,
+    rows,
+  })
+
   const ruleResults = [
     ...MANDATORY_RULES.map((m) => makeRuleResult(m, true, mandatoryViolations[m.id] || [])),
     ...OPTIONAL_RULES.map((m) =>
       makeRuleResult(m, Boolean(rulesMap[m.id]), optionalViolations[m.id] || [])
     ),
+    ...(customCheck.ruleResult ? [customCheck.ruleResult] : []),
   ]
 
   const totalViolations = ruleResults.reduce((sum, r) => sum + (r.enabled ? r.violations : 0), 0)

@@ -227,19 +227,294 @@ export function cleaningLogToCsv(cleaningLog = []) {
   return rowsToCsv(columns, rows, true)
 }
 
+export function buildSampleTimeslotRows() {
+  const periods = [
+    [1, '08:00', '09:00'],
+    [2, '09:00', '10:00'],
+    [3, '10:00', '11:00'],
+    [4, '11:00', '12:00'],
+    [5, '12:00', '13:00'],
+    [6, '13:00', '14:00'],
+    [7, '14:00', '15:00'],
+    [8, '15:00', '16:00'],
+    [9, '16:00', '17:00'],
+    [10, '17:00', '18:00'],
+  ]
+  const rows = []
+  let id = 1
+  for (const day of DAY_ORDER) {
+    for (const [period, start, end] of periods) {
+      rows.push({
+        timeslot_id: String(id++),
+        day,
+        period: String(period),
+        start,
+        end,
+      })
+    }
+  }
+  return rows
+}
+
+const TABLE_GUIDES = {
+  teacher: {
+    titleTh: 'ครูผู้สอน',
+    titleEn: 'Teachers',
+    descriptionTh: 'รายชื่อครูผู้สอนทั้งหมดและตำแหน่ง (Leader / Teacher) สำหรับตรวจเงื่อนไขประชุมหัวหน้าและสิทธิ์การสอน',
+    descriptionEn: 'All instructors and their roles (Leader / Teacher) used for leader meetings and eligibility.',
+    columnGuides: [
+      { name: 'teacher_id', required: true, type: 'string', example: 'NT01', descriptionTh: 'รหัสครูผู้สอน (ห้ามซ้ำ)', descriptionEn: 'Unique teacher ID' },
+      { name: 'teacher_name', required: true, type: 'string', example: 'ครูสมชาย ใจดี', descriptionTh: 'ชื่อ-สกุลครูผู้สอน', descriptionEn: 'Teacher full name' },
+      { name: 'role', required: true, type: 'enum(Leader|Teacher)', example: 'Leader', descriptionTh: 'ตำแหน่ง: Leader หรือ Teacher', descriptionEn: 'Role: Leader or Teacher' },
+    ],
+    sampleRows: [
+      { teacher_id: 'NT01', teacher_name: 'ครูสมชาย ใจดี', role: 'Leader' },
+      { teacher_id: 'NT02', teacher_name: 'ครูสมหญิง พัฒนา', role: 'Teacher' },
+      { teacher_id: 'NT03', teacher_name: 'ครูวิทยา เทคโนโลยี', role: 'Teacher' },
+      { teacher_id: 'NT04', teacher_name: 'ครูอารีย์ กิจกรรม', role: 'Teacher' },
+    ],
+  },
+  room: {
+    fileName: 'room.csv',
+    titleTh: 'ห้องเรียน',
+    titleEn: 'Rooms',
+    descriptionTh: 'รายการห้องเรียน ประเภทห้อง (Theory / Lab) และจำนวนที่นั่งรองรับผู้เรียน',
+    descriptionEn: 'Available rooms, room type (Theory / Lab), and student seating capacity.',
+    columnGuides: [
+      { name: 'room_id', required: true, type: 'string', example: 'NR01', descriptionTh: 'รหัสห้องเรียน (ห้ามซ้ำ)', descriptionEn: 'Unique room ID' },
+      { name: 'room_name', required: true, type: 'string', example: 'ห้องทฤษฎี 101', descriptionTh: 'ชื่อห้องเรียน', descriptionEn: 'Room display name' },
+      { name: 'room_type', required: true, type: 'enum(Theory|Lab)', example: 'Theory', descriptionTh: 'ประเภทห้อง: Theory หรือ Lab', descriptionEn: 'Room type: Theory or Lab' },
+      { name: 'capacity', required: true, type: 'integer', example: '35', descriptionTh: 'ความจุห้อง (จำนวนที่นั่ง > 0)', descriptionEn: 'Seating capacity (> 0)' },
+    ],
+    sampleRows: [
+      { room_id: 'NR01', room_name: 'ห้องทฤษฎี 101', room_type: 'Theory', capacity: '35' },
+      { room_id: 'NR02', room_name: 'ห้องทฤษฎี 102', room_type: 'Theory', capacity: '35' },
+      { room_id: 'NR03', room_name: 'ห้องปฏิบัติการคอมพิวเตอร์ 1', room_type: 'Lab', capacity: '35' },
+      { room_id: 'NR04', room_name: 'ห้องปฏิบัติการคอมพิวเตอร์ 2', room_type: 'Lab', capacity: '35' },
+    ],
+  },
+  student_group: {
+    titleTh: 'กลุ่มเรียน',
+    titleEn: 'Student Groups',
+    descriptionTh: 'ข้อมูลกลุ่มนักเรียน จำนวนผู้เรียน และรหัสครูที่ปรึกษา (advisor) ของแต่ละกลุ่ม',
+    descriptionEn: 'Student groups, student counts, and assigned advisor teacher_id.',
+    columnGuides: [
+      { name: 'group_id', required: true, type: 'string', example: 'NG01', descriptionTh: 'รหัสกลุ่มเรียน (ห้ามซ้ำ)', descriptionEn: 'Unique group ID' },
+      { name: 'group_name', required: true, type: 'string', example: 'ปวส.1 เทคโนโลยีสารสนเทศ กลุ่ม 1', descriptionTh: 'ชื่อกลุ่มเรียน', descriptionEn: 'Group name' },
+      { name: 'student_count', required: true, type: 'integer', example: '28', descriptionTh: 'จำนวนผู้เรียนในกลุ่ม (> 0)', descriptionEn: 'Number of students (> 0)' },
+      { name: 'advisor', required: true, type: 'teacher_id', example: 'NT01', descriptionTh: 'รหัสครูที่ปรึกษา (ต้องตรงกับ teacher_id ใน teacher.csv)', descriptionEn: 'Advisor teacher_id (must exist in teacher.csv)' },
+    ],
+    sampleRows: [
+      { group_id: 'NG01', group_name: 'ปวส.1 เทคโนโลยีสารสนเทศ กลุ่ม 1', student_count: '28', advisor: 'NT01' },
+      { group_id: 'NG02', group_name: 'ปวส.1 เทคโนโลยีสารสนเทศ กลุ่ม 2', student_count: '26', advisor: 'NT02' },
+    ],
+  },
+  subject: {
+    titleTh: 'รายวิชา',
+    titleEn: 'Subjects',
+    descriptionTh: 'รายวิชาทั้งหมดพร้อมจำนวนคาบทฤษฎี (theory) ปฏิบัติ (practice) และหน่วยกิต (credit)',
+    descriptionEn: 'All subjects with weekly theory periods, practice periods, and credits.',
+    columnGuides: [
+      { name: 'subject_id', required: true, type: 'string', example: '30000-1101', descriptionTh: 'รหัสวิชา (ห้ามซ้ำ)', descriptionEn: 'Unique subject ID' },
+      { name: 'subject_name', required: true, type: 'string', example: 'ภาษาไทยเพื่ออาชีพ', descriptionTh: 'ชื่อรายวิชา', descriptionEn: 'Subject name' },
+      { name: 'theory', required: true, type: 'integer', example: '2', descriptionTh: 'จำนวนคาบทฤษฎีต่อสัปดาห์ (>= 0)', descriptionEn: 'Theory periods/week (>= 0)' },
+      { name: 'practice', required: true, type: 'integer', example: '0', descriptionTh: 'จำนวนคาบปฏิบัติต่อสัปดาห์ (>= 0)', descriptionEn: 'Practice periods/week (>= 0)' },
+      { name: 'credit', required: true, type: 'integer', example: '2', descriptionTh: 'หน่วยกิต (>= 0)', descriptionEn: 'Credits (>= 0)' },
+    ],
+    sampleRows: [
+      { subject_id: 'HR01', subject_name: 'โฮมรูม', theory: '1', practice: '0', credit: '0' },
+      { subject_id: 'ACT01', subject_name: 'กิจกรรมองค์การวิชาชีพ', theory: '0', practice: '2', credit: '0' },
+      { subject_id: '30000-1101', subject_name: 'ภาษาไทยเพื่ออาชีพ', theory: '2', practice: '0', credit: '2' },
+      { subject_id: '30000-1201', subject_name: 'ภาษาอังกฤษเพื่อการสื่อสาร', theory: '2', practice: '0', credit: '2' },
+      { subject_id: '30204-2001', subject_name: 'การเขียนโปรแกรมคอมพิวเตอร์', theory: '1', practice: '3', credit: '3' },
+      { subject_id: '30204-2002', subject_name: 'ระบบฐานข้อมูลเบื้องต้น', theory: '1', practice: '2', credit: '2' },
+    ],
+  },
+  timeslot: {
+    titleTh: 'ช่วงเวลาเรียน',
+    titleEn: 'Timeslots',
+    descriptionTh: 'ตารางวันและคาบเรียนทั้งหมดใน 1 สัปดาห์ (Mon–Fri, คาบ 5 คือพักกลางวัน)',
+    descriptionEn: 'Weekly days and periods (Mon–Fri; period 5 is lunch break).',
+    columnGuides: [
+      { name: 'timeslot_id', required: true, type: 'string', example: '1', descriptionTh: 'รหัสช่วงเวลา (ห้ามซ้ำ)', descriptionEn: 'Unique timeslot ID' },
+      { name: 'day', required: true, type: 'enum(Mon..Fri)', example: 'Mon', descriptionTh: 'วัน: Mon, Tue, Wed, Thu, Fri', descriptionEn: 'Day: Mon, Tue, Wed, Thu, Fri' },
+      { name: 'period', required: true, type: 'integer', example: '1', descriptionTh: 'เลขคาบเรียน (1–10 หรือ 1–12; คาบ 5 พักเที่ยง)', descriptionEn: 'Period number (period 5 is lunch)' },
+      { name: 'start', required: true, type: 'HH:MM', example: '08:00', descriptionTh: 'เวลาเริ่มคาบ', descriptionEn: 'Start time (HH:MM)' },
+      { name: 'end', required: true, type: 'HH:MM', example: '09:00', descriptionTh: 'เวลาสิ้นสุดคาบ', descriptionEn: 'End time (HH:MM)' },
+    ],
+    sampleRows: buildSampleTimeslotRows(),
+  },
+  teach: {
+    titleTh: 'สิทธิ์การสอนของครู',
+    titleEn: 'Teacher Eligibility',
+    descriptionTh: 'จับคู่ว่าครูคนใดมีสิทธิ์สอนรายวิชาใดได้บ้าง',
+    descriptionEn: 'Maps which teachers are eligible to teach each subject.',
+    columnGuides: [
+      { name: 'teacher_id', required: true, type: 'teacher_id', example: 'NT01', descriptionTh: 'รหัสครูผู้สอน (ต้องมีใน teacher.csv)', descriptionEn: 'Teacher ID (must exist in teacher.csv)' },
+      { name: 'subject_id', required: true, type: 'subject_id', example: 'HR01', descriptionTh: 'รหัสวิชา (ต้องมีใน subject.csv)', descriptionEn: 'Subject ID (must exist in subject.csv)' },
+    ],
+    sampleRows: [
+      { teacher_id: 'NT01', subject_id: 'HR01' },
+      { teacher_id: 'NT02', subject_id: 'HR01' },
+      { teacher_id: 'NT03', subject_id: 'ACT01' },
+      { teacher_id: 'NT04', subject_id: 'ACT01' },
+      { teacher_id: 'NT01', subject_id: '30000-1101' },
+      { teacher_id: 'NT02', subject_id: '30000-1101' },
+      { teacher_id: 'NT02', subject_id: '30000-1201' },
+      { teacher_id: 'NT04', subject_id: '30000-1201' },
+      { teacher_id: 'NT01', subject_id: '30204-2001' },
+      { teacher_id: 'NT03', subject_id: '30204-2001' },
+      { teacher_id: 'NT03', subject_id: '30204-2002' },
+      { teacher_id: 'NT04', subject_id: '30204-2002' },
+    ],
+  },
+  register: {
+    titleTh: 'การลงทะเบียนเรียน',
+    titleEn: 'Course Registrations',
+    descriptionTh: 'จับคู่ว่ากลุ่มเรียนใดต้องลงทะเบียนเรียนรายวิชาใดบ้างในภาคเรียนนี้',
+    descriptionEn: 'Maps which subjects each student group must take.',
+    columnGuides: [
+      { name: 'group_id', required: true, type: 'group_id', example: 'NG01', descriptionTh: 'รหัสกลุ่มเรียน (ต้องมีใน student_group.csv)', descriptionEn: 'Group ID (must exist in student_group.csv)' },
+      { name: 'subject_id', required: true, type: 'subject_id', example: '30000-1101', descriptionTh: 'รหัสวิชา (ต้องมีใน subject.csv)', descriptionEn: 'Subject ID (must exist in subject.csv)' },
+    ],
+    sampleRows: [
+      { group_id: 'NG01', subject_id: 'HR01' },
+      { group_id: 'NG01', subject_id: 'ACT01' },
+      { group_id: 'NG01', subject_id: '30000-1101' },
+      { group_id: 'NG01', subject_id: '30000-1201' },
+      { group_id: 'NG01', subject_id: '30204-2001' },
+      { group_id: 'NG01', subject_id: '30204-2002' },
+      { group_id: 'NG02', subject_id: 'HR01' },
+      { group_id: 'NG02', subject_id: 'ACT01' },
+      { group_id: 'NG02', subject_id: '30000-1101' },
+      { group_id: 'NG02', subject_id: '30000-1201' },
+      { group_id: 'NG02', subject_id: '30204-2001' },
+      { group_id: 'NG02', subject_id: '30204-2002' },
+    ],
+  },
+}
+
 export function getDatasetTemplates() {
   const templates = {}
   for (const type of TABLE_TYPES) {
     const schema = TABLE_SCHEMAS[type]
+    const guide = TABLE_GUIDES[type]
+    const previewRows = (guide?.sampleRows || [schema.sampleRow]).slice(0, 5)
     templates[type] = {
       type,
       fileName: schema.fileName,
+      titleTh: guide?.titleTh || type,
+      titleEn: guide?.titleEn || type,
+      descriptionTh: guide?.descriptionTh || '',
+      descriptionEn: guide?.descriptionEn || '',
       columns: schema.requiredColumns,
-      sampleRows: [schema.sampleRow],
-      csv: rowsToCsv(schema.requiredColumns, [schema.sampleRow], false),
+      columnGuides: guide?.columnGuides || [],
+      sampleRows: previewRows,
+      rowCount: previewRows.length,
+      csv: rowsToCsv(schema.requiredColumns, previewRows, false),
+      downloadUrl: `/api/datasets/templates?type=${type}&format=csv`,
+      sampleDownloadUrl: `/api/datasets/samples?type=${type}&format=csv`,
     }
   }
   return templates
+}
+
+export function getSampleDatasetPack() {
+  const templates = {}
+  const files = []
+  for (const type of TABLE_TYPES) {
+    const schema = TABLE_SCHEMAS[type]
+    const guide = TABLE_GUIDES[type]
+    const rows = guide?.sampleRows || [schema.sampleRow]
+    const csv = rowsToCsv(schema.requiredColumns, rows, false)
+    const entry = {
+      type,
+      fileName: schema.fileName,
+      titleTh: guide?.titleTh || type,
+      titleEn: guide?.titleEn || type,
+      descriptionTh: guide?.descriptionTh || '',
+      descriptionEn: guide?.descriptionEn || '',
+      columns: schema.requiredColumns,
+      columnGuides: guide?.columnGuides || [],
+      rowCount: rows.length,
+      sampleRows: rows.slice(0, 6),
+      rows,
+      csv,
+      downloadUrl: `/api/datasets/samples?type=${type}&format=csv`,
+    }
+    templates[type] = entry
+    files.push(entry)
+  }
+  return {
+    name: 'ชุดข้อมูลตัวอย่างพร้อมจัดตาราง (AI60-03 Sample)',
+    descriptionTh: 'ชุดข้อมูลตัวอย่างครบทั้ง 7 ไฟล์ พร้อมนำเข้าและทดลองจัดตารางได้ทันที รองรับเงื่อนไข A–E ครบทุกข้อ',
+    descriptionEn: 'Complete 7-file sample dataset ready for immediate import and scheduling under all rules A–E.',
+    tableTypes: TABLE_TYPES,
+    files,
+    templates,
+  }
+}
+
+/**
+ * Build advisor lookup list and advisor-enriched student groups from dataset tables + decisions.
+ */
+export function buildAdvisorsSummary(tables = {}, decisions = {}) {
+  const teacherMap = new Map(
+    (tables.teacher?.rows || []).map((t) => [
+      String(t.teacher_id || '').trim(),
+      {
+        teacher_id: String(t.teacher_id || '').trim(),
+        teacher_name: String(t.teacher_name || '').trim(),
+        role: String(t.role || '').trim(),
+      },
+    ])
+  )
+  const advisorOverrides = decisions?.advisorMap || {}
+  const advisorBuckets = new Map()
+  const enrichedGroups = []
+
+  for (const g of tables.student_group?.rows || []) {
+    const gid = String(g.group_id || '').trim()
+    if (!gid) continue
+    const advisorId = String(advisorOverrides[gid] || g.advisor || '').trim()
+    const advisorInfo = teacherMap.get(advisorId) || null
+    const advisorName = advisorInfo?.teacher_name || ''
+    const enriched = {
+      ...g,
+      group_id: gid,
+      advisor: advisorId,
+      advisor_id: advisorId,
+      advisor_name: advisorName,
+      advisor_role: advisorInfo?.role || '',
+    }
+    enrichedGroups.push(enriched)
+
+    if (advisorId) {
+      if (!advisorBuckets.has(advisorId)) {
+        advisorBuckets.set(advisorId, {
+          teacher_id: advisorId,
+          advisor_id: advisorId,
+          teacher_name: advisorName,
+          advisor_name: advisorName,
+          role: advisorInfo?.role || '',
+          group_ids: [],
+          groups: [],
+        })
+      }
+      const bucket = advisorBuckets.get(advisorId)
+      bucket.group_ids.push(gid)
+      bucket.groups.push({
+        group_id: gid,
+        group_name: String(g.group_name || '').trim(),
+        student_count: Number.parseInt(String(g.student_count ?? '0'), 10) || 0,
+      })
+    }
+  }
+
+  const advisors = [...advisorBuckets.values()].sort((a, b) =>
+    a.teacher_id.localeCompare(b.teacher_id)
+  )
+  return { advisors, enrichedGroups }
 }
 
 /**

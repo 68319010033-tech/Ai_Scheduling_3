@@ -2,6 +2,7 @@ import express from 'express'
 import { AppError } from '../lib/errors.js'
 import { newId } from '../lib/store.js'
 import { normalizeRulesInput, ruleIdsToMap } from '../lib/rulesCatalog.js'
+import { normalizeCustomConstraintsList } from '../lib/customConstraints.js'
 import { validateDatasetTables } from '../lib/datasetService.js'
 import { computeScheduleAnalytics, validateScheduleRows } from '../lib/validator.js'
 import { runPythonWorker } from '../lib/solverRunner.js'
@@ -37,6 +38,7 @@ export function createSolveJobsRouter({ config, store, requireAuth }) {
       rules: ruleIdsToMap(job.enabledRuleIds),
       enabledRuleIds: job.enabledRuleIds || [],
       enabledCodes: job.enabledCodes || [],
+      customConstraints: job.customConstraints || [],
       scheduleId: job.scheduleId || null,
       elapsedMs: job.elapsedMs ?? null,
       validationValid: job.validationValid ?? null,
@@ -72,6 +74,7 @@ export function createSolveJobsRouter({ config, store, requireAuth }) {
       rulesMap,
       enabledRuleIds,
       enabledCodes,
+      customConstraints,
       seed,
       timeLimitSec,
       workers,
@@ -96,6 +99,7 @@ export function createSolveJobsRouter({ config, store, requireAuth }) {
           tables: datasetSnapshot.tables,
           decisions: datasetSnapshot.decisions,
           rules: rulesMap,
+          customConstraints: customConstraints || [],
           options: {
             seed,
             timeLimitSec,
@@ -127,6 +131,7 @@ export function createSolveJobsRouter({ config, store, requireAuth }) {
           tables: datasetSnapshot.tables,
           decisions: datasetSnapshot.decisions,
           rulesMap,
+          customConstraints: customConstraints || [],
           rows: result.rows || [],
         })
         const analytics = computeScheduleAnalytics({
@@ -151,6 +156,7 @@ export function createSolveJobsRouter({ config, store, requireAuth }) {
           elapsedMs: result.elapsedMs,
           enabledRuleIds,
           enabledCodes,
+          customConstraints: customConstraints || [],
           events: result.events || [],
           rows: result.rows || [],
           notices: result.notices || [],
@@ -299,6 +305,11 @@ export function createSolveJobsRouter({ config, store, requireAuth }) {
         )
       }
 
+      const customConstraints =
+        req.body?.customConstraints !== undefined
+          ? normalizeCustomConstraintsList(req.body.customConstraints, { tables: dataset.tables })
+          : structuredClone(dataset.customConstraints || [])
+
       const seed = Number.isInteger(Number(req.body?.seed)) ? Number(req.body.seed) : 1
       const timeLimitSec = Math.min(
         300,
@@ -323,6 +334,7 @@ export function createSolveJobsRouter({ config, store, requireAuth }) {
         workers,
         enabledRuleIds,
         enabledCodes,
+        customConstraints,
         scheduleId: null,
         elapsedMs: null,
         validationValid: null,
@@ -356,6 +368,7 @@ export function createSolveJobsRouter({ config, store, requireAuth }) {
         rulesMap,
         enabledRuleIds,
         enabledCodes,
+        customConstraints,
         seed,
         timeLimitSec,
         workers,

@@ -5,12 +5,18 @@ import {
   TABLE_SCHEMAS,
   TABLE_TYPES,
   applySuggestionsToTables,
+  buildAdvisorsSummary,
   cleaningLogToCsv,
   getDatasetTemplates,
+  getSampleDatasetPack,
   normalizeImportedFiles,
   rowsToCsv,
   validateDatasetTables,
 } from '../lib/datasetService.js'
+import {
+  CUSTOM_CONSTRAINT_TYPES,
+  normalizeCustomConstraint,
+} from '../lib/customConstraints.js'
 
 function assertOwner(dataset, userId, { allowDeleted = false } = {}) {
   if (!dataset || (!allowDeleted && dataset.deleted)) {
@@ -52,6 +58,7 @@ function summarizeDataset(dataset) {
 }
 
 function formatDatasetDetail(dataset) {
+  const { advisors, enrichedGroups } = buildAdvisorsSummary(dataset.tables, dataset.decisions)
   return {
     id: dataset.id,
     datasetId: dataset.id,
@@ -68,6 +75,9 @@ function formatDatasetDetail(dataset) {
     sharedCandidates: dataset.validation.sharedCandidates,
     summary: dataset.validation.summary,
     decisions: dataset.decisions,
+    advisors,
+    groupsWithAdvisor: enrichedGroups,
+    customConstraints: dataset.customConstraints || [],
     cleaningLog: dataset.cleaningLog,
     cleansing: {
       appliedCount: dataset.cleaningLog.length,
@@ -101,6 +111,27 @@ export function createDatasetsRouter({ store, requireAuth }) {
       return res.json(tpl)
     }
     return res.json({ tableTypes: TABLE_TYPES, templates })
+  })
+
+  // Public complete 7-file solvable sample dataset pack for the "ไฟล์ที่ต้องเตรียม" guide modal
+  router.get('/samples', (req, res) => {
+    const pack = getSampleDatasetPack()
+    const type = String(req.query.type || '').trim().toLowerCase()
+    if (type) {
+      const sample = pack.templates[type]
+      if (!sample) {
+        throw new AppError(400, 'INVALID_TABLE_TYPE', `ไม่รู้จักประเภทตาราง "${type}"`, {
+          validTypes: TABLE_TYPES,
+        })
+      }
+      if (req.query.format === 'csv') {
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+        res.setHeader('Content-Disposition', `attachment; filename="${sample.fileName}"`)
+        return res.send(`\uFEFF${sample.csv}`)
+      }
+      return res.json(sample)
+    }
+    return res.json(pack)
   })
 
   router.use(requireAuth)
@@ -163,6 +194,7 @@ export function createDatasetsRouter({ store, requireAuth }) {
           advisorMap: {},
           shared: {},
         },
+        customConstraints: [],
         validation,
         createdAt: now,
         updatedAt: now,
@@ -463,6 +495,148 @@ export function createDatasetsRouter({ store, requireAuth }) {
         fileName: TABLE_SCHEMAS[type].fileName,
         columns: table.columns,
         rows: table.rows,
+      })
+    } catch (err) {
+      return next(err)
+    }
+  })
+
+  router.get('/:id/groups', async (req, res, next) => {
+    try {
+      const dataset = await store.get('datasets', req.params.id)
+      assertOwner(dataset, req.user.id)
+
+      const advisorFilter = String(req.query.advisorId ?? req.query.advisor ?? '').trim()
+      const { advisors, enrichedGroups } = buildAdvisorsSummary(dataset.tables, dataset.decisions)
+      const q = advisorFilter.toLowerCase()
+
+      const groups = advisorFilter
+        ? enrichedGroups.filter(
+            (g) =>
+              g.advisor.toLowerCase() === q ||
+              g.advisor_name.toLowerCase().includes(q)
+          )
+        : enrichedGroups
+
+      return res.json({
+        datasetId: dataset.id,
+        version: dataset.version,
+        activeFilter: advisorFilter ? { advisorId: advisorFilter } : null,
+        advisors,
+        groups,
+      })
+    } catch (err) {
+      return next(err)
+    }
+  })
+
+  router.get('/:id/constraints', async (req, res, next) => {
+    try {
+      const dataset = await store.get('datasets', req.params.id)
+      assertOwner(dataset, req.user.id)
+      return res.json({
+        datasetId: dataset.id,
+        version: dataset.version,
+        customConstraints: dataset.customConstraints || [],
+        supportedTypes: CUSTOM_CONSTRAINT_TYPES,
+      })
+    } catch (err) {
+      return next(err)
+    }
+  })
+
+  router.post('/:id/constraints', async (req, res, next) => {
+    try {
+      const dataset = await store.get('datasets', req.params.id)
+      assertOwner(dataset, req.user.id)
+      assertVersion(dataset, req.body?.datasetVersion ?? req.body?.expectedVersion)
+
+      const constraint = normalizeCustomConstraint(req.body, { tables: dataset.tables })
+      const list = Array.isArray(dataset.customConstraints) ? [...dataset.customConstraints] : []
+      list.push(constraint)
+      dataset.customConstraints = list
+      dataset.version += 1
+      dataset.updatedAt = new Date().toISOString()
+      await store.set('datasets', dataset.id, dataset)
+
+      return res.status(201).json({
+        datasetId: dataset.id,
+        version: dataset.version,
+        constraint,
+        customConstraints: dataset.customConstraints,
+      })
+    } catch (err) {
+      return next(err)
+    }
+  })
+
+  router.put('/:id/constraints/:constraintId', async (req, res, next) => {
+    try {
+      const dataset = await store.get('datasets', req.params.id)
+      assertOwner(dataset, req.user.id)
+      assertVersion(dataset, req.body?.datasetVersion ?? req.body?.expectedVersion)
+
+      const list = Array.isArray(dataset.customConstraints) ? [...dataset.customConstraints] : []
+      const idx = list.findIndex((c) => c.id === req.params.constraintId)
+      if (idx === -1) {
+        throw new AppError(404, 'CONSTRAINT_NOT_FOUND', 'ไม่พบเงื่อนไขเพิ่มเติมที่ระบุ')
+      }
+
+      const existing = list[idx]
+      const mergedInput = {
+        ...existing,
+        ...req.body,
+        params:
+          req.body?.params !== undefined
+            ? { ...(existing.params || {}), ...(req.body.params || {}) }
+            : existing.params,
+        createdAt: existing.createdAt,
+      }
+      const updated = normalizeCustomConstraint(mergedInput, {
+        tables: dataset.tables,
+        existingId: existing.id,
+      })
+      list[idx] = updated
+      dataset.customConstraints = list
+      dataset.version += 1
+      dataset.updatedAt = new Date().toISOString()
+      await store.set('datasets', dataset.id, dataset)
+
+      return res.json({
+        datasetId: dataset.id,
+        version: dataset.version,
+        constraint: updated,
+        customConstraints: dataset.customConstraints,
+      })
+    } catch (err) {
+      return next(err)
+    }
+  })
+
+  router.delete('/:id/constraints/:constraintId', async (req, res, next) => {
+    try {
+      const dataset = await store.get('datasets', req.params.id)
+      assertOwner(dataset, req.user.id)
+      assertVersion(dataset, req.body?.datasetVersion ?? req.query?.datasetVersion)
+
+      const list = Array.isArray(dataset.customConstraints) ? [...dataset.customConstraints] : []
+      const idx = list.findIndex((c) => c.id === req.params.constraintId)
+      if (idx === -1) {
+        throw new AppError(404, 'CONSTRAINT_NOT_FOUND', 'ไม่พบเงื่อนไขเพิ่มเติมที่ระบุ')
+      }
+
+      const [removed] = list.splice(idx, 1)
+      dataset.customConstraints = list
+      dataset.version += 1
+      dataset.updatedAt = new Date().toISOString()
+      await store.set('datasets', dataset.id, dataset)
+
+      return res.json({
+        ok: true,
+        datasetId: dataset.id,
+        version: dataset.version,
+        deletedId: removed.id,
+        customConstraints: dataset.customConstraints,
       })
     } catch (err) {
       return next(err)

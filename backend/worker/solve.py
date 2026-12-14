@@ -261,6 +261,176 @@ def _check_pigeonhole_capacities(*, events, timeline, teachers, rules_enabled, m
     return findings
 
 
+def _compile_custom_constraints(custom_constraints, teachers, timeline):
+    """Compile normalized custom manual constraints into fast lookup structures for CP-SAT."""
+    slot_by_pos = timeline['slot_by_pos']
+    blocked_teacher_pos = defaultdict(set)
+    blocked_room_pos = defaultdict(set)
+    blocked_group_pos = defaultdict(set)
+    pin_rules = []
+    group_daily_caps = {}
+    teacher_daily_caps = {}
+    active_count = 0
+
+    for c in custom_constraints or []:
+        if not isinstance(c, dict) or c.get('enabled') is False:
+            continue
+        ctype = str(c.get('type', '')).strip().lower()
+        p = c.get('params') or {}
+        label = str(c.get('label') or ctype).strip()
+        active_count += 1
+
+        if ctype in ('teacher_unavailable', 'room_unavailable', 'group_unavailable'):
+            day = str(p.get('day', '')).strip()
+            periods = set(parse_int(x, 0) for x in (p.get('periods') or []) if parse_int(x, 0) > 0)
+            matching_pos = {
+                pos
+                for pos, meta in slot_by_pos.items()
+                if meta['day'] == day
+                and meta['period'] != 5
+                and (not periods or meta['period'] in periods)
+            }
+            if ctype == 'teacher_unavailable':
+                tid = str(p.get('teacherId', '')).strip()
+                role = str(p.get('role', '')).strip()
+                if tid:
+                    blocked_teacher_pos[tid].update(matching_pos)
+                if role:
+                    for t_id, t_info in teachers.items():
+                        if t_info.get('role') == role:
+                            blocked_teacher_pos[t_id].update(matching_pos)
+            elif ctype == 'room_unavailable':
+                rid = str(p.get('roomId', '')).strip()
+                if rid:
+                    blocked_room_pos[rid].update(matching_pos)
+            elif ctype == 'group_unavailable':
+                gid = str(p.get('groupId', '')).strip()
+                if gid:
+                    blocked_group_pos[gid].update(matching_pos)
+        elif ctype == 'pin_slot':
+            pin_rules.append({
+                'label': label,
+                'subjectId': str(p.get('subjectId', '')).strip(),
+                'groupId': str(p.get('groupId', '')).strip(),
+                'day': str(p.get('day', '')).strip(),
+                'startPeriod': parse_int(p.get('startPeriod'), 0) or None,
+                'periods': [parse_int(x, 0) for x in (p.get('periods') or []) if parse_int(x, 0) > 0],
+                'teacherId': str(p.get('teacherId', '')).strip(),
+                'roomId': str(p.get('roomId', '')).strip(),
+            })
+        elif ctype == 'max_periods_per_day':
+            target_type = str(p.get('targetType', '')).strip().lower()
+            target_id = str(p.get('targetId', '')).strip()
+            max_p = parse_int(p.get('maxPeriods'), 10)
+            day = str(p.get('day', '')).strip()
+            target_days = [day] if day else list(timeline['days'])
+            if target_type == 'group' and target_id:
+                for d in target_days:
+                    prev = group_daily_caps.get((target_id, d), 10)
+                    group_daily_caps[(target_id, d)] = min(prev, max_p)
+            elif target_type == 'teacher' and target_id:
+                for d in target_days:
+                    prev = teacher_daily_caps.get((target_id, d), 99)
+                    teacher_daily_caps[(target_id, d)] = min(prev, max_p)
+
+    return {
+        'active_count': active_count,
+        'blocked_teacher_pos': blocked_teacher_pos,
+        'blocked_room_pos': blocked_room_pos,
+        'blocked_group_pos': blocked_group_pos,
+        'pin_rules': pin_rules,
+        'group_daily_caps': group_daily_caps,
+        'teacher_daily_caps': teacher_daily_caps,
+    }
+
+
+def _apply_custom_constraints_to_events(events, custom_ctx, timeline):
+    """Apply group_unavailable and pin_slot filters to event domains; returns new diagnostics."""
+    if not custom_ctx or custom_ctx['active_count'] == 0:
+        return []
+    slot_by_pos = timeline['slot_by_pos']
+    blocked_group_pos = custom_ctx['blocked_group_pos']
+    pin_rules = custom_ctx['pin_rules']
+    diagnostics = []
+
+    for ev in events:
+        gid = ev['group_id']
+        sid = ev['subject_id']
+        L = ev['length']
+        b_g = blocked_group_pos.get(gid)
+        if b_g:
+            ev['valid_starts'] = [
+                pos for pos in ev['valid_starts'] if not any((pos + k) in b_g for k in range(L))
+            ]
+            if not ev['valid_starts']:
+                diagnostics.append(
+                    make_diag(
+                        'CUSTOM_GROUP_UNAVAILABLE_CONFLICT',
+                        f'เงื่อนไขเพิ่มเติม (กลุ่ม {gid} งดเรียน) ทำให้ไม่เหลือช่วงเวลาที่จัดวิชา {sid} ({L} คาบ) ได้',
+                        {'groupId': gid, 'subjectId': sid, 'rule': 'CUSTOM'},
+                        f'ปรับหรือปิดเงื่อนไข group_unavailable ของกลุ่ม {gid}',
+                    )
+                )
+
+        for pin in pin_rules:
+            if pin['subjectId'] != sid:
+                continue
+            if pin['groupId'] and pin['groupId'] != gid:
+                continue
+
+            if pin['teacherId']:
+                ev['teachers'] = [t for t in ev['teachers'] if t == pin['teacherId']]
+                if not ev['teachers']:
+                    diagnostics.append(
+                        make_diag(
+                            'CUSTOM_PIN_TEACHER_INELIGIBLE',
+                            f'[{pin["label"]}] ครู {pin["teacherId"]} ไม่มีสิทธิ์สอนวิชา {sid} หรือขัดกับเงื่อนไขอื่น',
+                            {'groupId': gid, 'subjectId': sid, 'teacherId': pin['teacherId'], 'rule': 'CUSTOM'},
+                            f'เพิ่มสิทธิ์สอนใน teach.csv หรือแก้ไขเงื่อนไขล็อกครู ({pin["label"]})',
+                        )
+                    )
+            if pin['roomId']:
+                ev['rooms'] = [r for r in ev['rooms'] if r == pin['roomId']]
+                if not ev['rooms']:
+                    diagnostics.append(
+                        make_diag(
+                            'CUSTOM_PIN_ROOM_INELIGIBLE',
+                            f'[{pin["label"]}] ห้อง {pin["roomId"]} ไม่ผ่านความจุหรือประเภทห้องสำหรับกลุ่ม {gid} วิชา {sid}',
+                            {'groupId': gid, 'subjectId': sid, 'roomId': pin['roomId'], 'rule': 'CUSTOM'},
+                            f'ตรวจสอบความจุ/ประเภทห้อง หรือแก้ไขเงื่อนไขล็อกห้อง ({pin["label"]})',
+                        )
+                    )
+            if pin['day']:
+                ev['valid_starts'] = [
+                    pos for pos in ev['valid_starts'] if slot_by_pos[pos]['day'] == pin['day']
+                ]
+            if pin['periods']:
+                p_set = set(pin['periods'])
+                ev['valid_starts'] = [
+                    pos
+                    for pos in ev['valid_starts']
+                    if all(slot_by_pos[pos + k]['period'] in p_set for k in range(L))
+                ]
+            elif pin['startPeriod']:
+                ev['valid_starts'] = [
+                    pos
+                    for pos in ev['valid_starts']
+                    if slot_by_pos[pos]['period'] == pin['startPeriod']
+                ]
+
+            if not ev['valid_starts']:
+                diagnostics.append(
+                    make_diag(
+                        'CUSTOM_PIN_SLOT_CONFLICT',
+                        f'[{pin["label"]}] ไม่พบช่วงเวลาที่จัดกลุ่ม {gid} วิชา {sid} ({L} คาบ) ตามที่ล็อกไว้ได้',
+                        {'groupId': gid, 'subjectId': sid, 'rule': 'CUSTOM'},
+                        f'ตรวจสอบวัน/คาบที่ล็อกในเงื่อนไข ({pin["label"]}) หรือปิดเงื่อนไขชั่วคราว',
+                    )
+                )
+
+    return diagnostics
+
+
 def _build_events(
     *,
     register_raw,
@@ -959,19 +1129,33 @@ def _compute_teacher_load_bound(events):
     return max(0, lb), preferred
 
 
-def _build_warm_start_hints(*, events, teachers, rooms, timeline, rule_b, seed, preferred_teachers=None):
+def _build_warm_start_hints(
+    *,
+    events,
+    teachers,
+    rooms,
+    timeline,
+    rule_b,
+    seed,
+    preferred_teachers=None,
+    custom_ctx=None,
+):
     """Fast O(E) load-balanced constructive hint for CP-SAT warm-start (massive speedup on 0.1 vCPU cloud hosts)."""
     slot_by_pos = timeline['slot_by_pos']
     pos_by_day_period = timeline['pos_by_day_period']
     tue_p8 = pos_by_day_period.get(('Tue', 8))
     prefer_p10 = timeline['max_period'] > 10
     preferred_teachers = preferred_teachers or {}
+    blocked_t_pos = custom_ctx['blocked_teacher_pos'] if custom_ctx else {}
+    blocked_r_pos = custom_ctx['blocked_room_pos'] if custom_ctx else {}
+    g_day_caps = custom_ctx['group_daily_caps'] if custom_ctx else {}
+    t_day_caps = custom_ctx['teacher_daily_caps'] if custom_ctx else {}
 
     non_lunch_per_day = defaultdict(int)
     for meta in slot_by_pos.values():
         if meta['period'] != 5:
             non_lunch_per_day[meta['day']] += 1
-    need_daily_cap = any(cnt > 10 for cnt in non_lunch_per_day.values())
+    need_daily_cap = any(cnt > 10 for cnt in non_lunch_per_day.values()) or bool(g_day_caps)
 
     group_total = defaultdict(int)
     for ev in events:
@@ -998,6 +1182,7 @@ def _build_warm_start_hints(*, events, teachers, rooms, timeline, rule_b, seed, 
         r_busy = set()
         t_load = defaultdict(int)
         g_day_load = defaultdict(int)
+        t_day_load = defaultdict(int)
         hints = {}
         after_10_total = 0
 
@@ -1019,7 +1204,8 @@ def _build_warm_start_hints(*, events, teachers, rooms, timeline, rule_b, seed, 
 
             for pos in starts:
                 day = slot_by_pos[pos]['day']
-                if need_daily_cap and g_day_load[(ev['group_id'], day)] + ev['length'] > 10:
+                g_cap = g_day_caps.get((ev['group_id'], day), 10)
+                if need_daily_cap and g_day_load[(ev['group_id'], day)] + ev['length'] > g_cap:
                     continue
                 span = [pos + k for k in range(ev['length'])]
                 if any((ev['group_id'], p) in g_busy for p in span):
@@ -1029,6 +1215,12 @@ def _build_warm_start_hints(*, events, teachers, rooms, timeline, rule_b, seed, 
                 for tid in c_teachers:
                     if rule_b and teachers[tid]['role'] == 'Leader' and tue_p8 in span:
                         continue
+                    bt = blocked_t_pos.get(tid)
+                    if bt and any(p in bt for p in span):
+                        continue
+                    t_cap = t_day_caps.get((tid, day))
+                    if t_cap is not None and t_day_load[(tid, day)] + ev['length'] > t_cap:
+                        continue
                     if not any((tid, p) in t_busy for p in span):
                         chosen_t = tid
                         break
@@ -1037,6 +1229,9 @@ def _build_warm_start_hints(*, events, teachers, rooms, timeline, rule_b, seed, 
 
                 chosen_r = None
                 for rid in c_rooms:
+                    br = blocked_r_pos.get(rid)
+                    if br and any(p in br for p in span):
+                        continue
                     if not any((rid, p) in r_busy for p in span):
                         chosen_r = rid
                         break
@@ -1050,6 +1245,7 @@ def _build_warm_start_hints(*, events, teachers, rooms, timeline, rule_b, seed, 
                 after_10_total += max(0, slot_by_pos[pos + ev['length'] - 1]['period'] - 10)
                 t_load[chosen_t] += ev['length']
                 g_day_load[(ev['group_id'], day)] += ev['length']
+                t_day_load[(chosen_t, day)] += ev['length']
                 hints[ev['event_id']] = (pos, chosen_t, chosen_r)
                 break
 
@@ -1089,6 +1285,7 @@ def _solve_cp_model(
     penalize_after_10=False,
     polish_sec=0.35,
     use_warm_start=True,
+    custom_ctx=None,
 ):
     slot_by_pos = timeline['slot_by_pos']
     pos_by_day_period = timeline['pos_by_day_period']
@@ -1107,6 +1304,7 @@ def _solve_cp_model(
             rule_b=rule_b,
             seed=seed,
             preferred_teachers=preferred_teachers,
+            custom_ctx=custom_ctx,
         )
         if use_warm_start and rooms
         else {}
@@ -1117,21 +1315,28 @@ def _solve_cp_model(
     start_vars = {}
     teacher_bools = {}
     room_bools = {}
+    event_day_bools = {}
     group_intervals = defaultdict(list)
     teacher_intervals = defaultdict(list)
     room_intervals = defaultdict(list)
     reg_events = defaultdict(list)
     day_load_terms = defaultdict(list)
     teacher_load_terms = defaultdict(list)
+    teacher_day_load_terms = defaultdict(list)
     group_p10_vars = defaultdict(list)
     group_demand = defaultdict(int)
     soft_terms = []
+
+    custom_g_caps = custom_ctx['group_daily_caps'] if custom_ctx else {}
+    custom_t_caps = custom_ctx['teacher_daily_caps'] if custom_ctx else {}
+    capped_teachers = {tid for tid, _ in custom_t_caps.keys()}
 
     non_lunch_per_day = defaultdict(int)
     for meta in slot_by_pos.values():
         if meta['period'] != 5:
             non_lunch_per_day[meta['day']] += 1
-    need_daily_cap = any(cnt > 10 for cnt in non_lunch_per_day.values())
+    need_daily_cap = any(cnt > 10 for cnt in non_lunch_per_day.values()) or bool(custom_g_caps)
+    need_day_bools = need_daily_cap or penalize_after_10 or bool(custom_t_caps)
 
     for ev in events:
         eid = ev['event_id']
@@ -1152,7 +1357,7 @@ def _solve_cp_model(
         group_intervals[gid].append(g_iv)
         group_demand[gid] += L
 
-        if need_daily_cap or penalize_after_10:
+        if need_day_bools:
             ev_day_bools = []
             hint_day_idx = slot_by_pos[hint[0]]['day_idx'] if hint else None
             p10 = None
@@ -1174,6 +1379,7 @@ def _solve_cp_model(
                 if hint_day_idx is not None:
                     model.AddHint(in_day, 1 if d_idx == hint_day_idx else 0)
                 ev_day_bools.append(in_day)
+                event_day_bools[(eid, day_name)] = in_day
                 if need_daily_cap:
                     day_load_terms[(gid, day_name)].append((in_day, L))
             model.AddExactlyOne(ev_day_bools)
@@ -1188,6 +1394,16 @@ def _solve_cp_model(
             teacher_load_terms[tid].append((b, L))
             if hint:
                 model.AddHint(b, 1 if tid == hint[1] else 0)
+            if tid in capped_teachers:
+                for day_name in timeline['days']:
+                    if (tid, day_name) in custom_t_caps:
+                        in_day = event_day_bools[(eid, day_name)]
+                        td_b = model.NewBoolVar(f'tday_{eid}_{tid}_{day_name}')
+                        model.Add(b + in_day - 1 <= td_b)
+                        if hint:
+                            h_day = slot_by_pos[hint[0]]['day']
+                            model.AddHint(td_b, 1 if (tid == hint[1] and day_name == h_day) else 0)
+                        teacher_day_load_terms[(tid, day_name)].append((td_b, L))
         model.AddExactlyOne(t_vars)
 
         r_vars = []
@@ -1209,6 +1425,20 @@ def _solve_cp_model(
                     block_iv = model.NewFixedSizeIntervalVar(tue_p8, 1, f'leader_mtg_{tid}')
                     teacher_intervals[tid].append(block_iv)
 
+    if custom_ctx:
+        for tid, pos_set in custom_ctx['blocked_teacher_pos'].items():
+            if tid in teacher_intervals:
+                for pos in sorted(pos_set):
+                    teacher_intervals[tid].append(
+                        model.NewFixedSizeIntervalVar(pos, 1, f'c_tblk_{tid}_{pos}')
+                    )
+        for rid, pos_set in custom_ctx['blocked_room_pos'].items():
+            if rid in room_intervals:
+                for pos in sorted(pos_set):
+                    room_intervals[rid].append(
+                        model.NewFixedSizeIntervalVar(pos, 1, f'c_rblk_{rid}_{pos}')
+                    )
+
     for ivs in group_intervals.values():
         if len(ivs) > 1:
             model.AddNoOverlap(ivs)
@@ -1220,8 +1450,15 @@ def _solve_cp_model(
             model.AddNoOverlap(ivs)
 
     if need_daily_cap:
-        for terms in day_load_terms.values():
-            model.Add(sum(var * weight for var, weight in terms) <= 10)
+        for (gid, day_name), terms in day_load_terms.items():
+            cap = custom_g_caps.get((gid, day_name), 10)
+            model.Add(sum(var * weight for var, weight in terms) <= cap)
+
+    if custom_t_caps:
+        for (tid, day_name), cap in custom_t_caps.items():
+            terms = teacher_day_load_terms.get((tid, day_name))
+            if terms:
+                model.Add(sum(var * weight for var, weight in terms) <= cap)
 
     if penalize_after_10 and group_p10_vars:
         p10_slot_cap = sum(
@@ -1335,6 +1572,7 @@ def solve_schedule(payload):
     rules = payload.get('rules', {}) or {}
     decisions = payload.get('decisions', {}) or {}
     options = payload.get('options', {}) or {}
+    custom_constraints = payload.get('customConstraints') or []
 
     rule_a = bool(rules.get('room.type_match', False))
     rule_b = bool(rules.get('teacher.leader_meeting', False))
@@ -1440,6 +1678,8 @@ def solve_schedule(payload):
         valid_starts_cache[key] = starts
         return starts
 
+    custom_ctx = _compile_custom_constraints(custom_constraints, teachers, timeline)
+
     events_full, diagnostics = _build_events(
         register_raw=register_raw,
         groups=groups,
@@ -1455,6 +1695,8 @@ def solve_schedule(payload):
         pack_non_mandatory_blocks=True,
         max_period_cap=None,
     )
+    if not diagnostics:
+        diagnostics.extend(_apply_custom_constraints_to_events(events_full, custom_ctx, timeline))
 
     if not diagnostics:
         diagnostics.extend(
@@ -1505,6 +1747,8 @@ def solve_schedule(payload):
             max_period_cap=10,
         )
         if not diag_p10:
+            diag_p10.extend(_apply_custom_constraints_to_events(events_p10, custom_ctx, timeline))
+        if not diag_p10:
             p10_cap_issues = _check_pigeonhole_capacities(
                 events=events_p10,
                 timeline=timeline,
@@ -1527,6 +1771,7 @@ def solve_schedule(payload):
                 balance_teachers=True,
                 penalize_after_10=False,
                 polish_sec=polish_sec,
+                custom_ctx=custom_ctx,
             )
 
     if status_name not in ('OPTIMAL', 'FEASIBLE'):
@@ -1546,6 +1791,7 @@ def solve_schedule(payload):
             balance_teachers=True,
             penalize_after_10=(timeline['max_period'] > 10),
             polish_sec=polish_sec,
+            custom_ctx=custom_ctx,
         )
         strategy = 'block-packed-soft'
         last_events = events_full
@@ -1569,19 +1815,22 @@ def solve_schedule(payload):
                 pack_non_mandatory_blocks=False,
                 max_period_cap=None,
             )
-            status_name, out_events, out_rows = _solve_cp_model(
-                events=events_relaxed,
-                teachers=teachers,
-                rooms=rooms,
-                timeline=timeline,
-                rule_b=rule_b,
-                seed=seed,
-                time_limit=remaining,
-                num_workers=num_workers,
-                balance_teachers=False,
-                penalize_after_10=False,
-                polish_sec=0,
-            )
+            diag_relaxed = _apply_custom_constraints_to_events(events_relaxed, custom_ctx, timeline)
+            if not diag_relaxed:
+                status_name, out_events, out_rows = _solve_cp_model(
+                    events=events_relaxed,
+                    teachers=teachers,
+                    rooms=rooms,
+                    timeline=timeline,
+                    rule_b=rule_b,
+                    seed=seed,
+                    time_limit=remaining,
+                    num_workers=num_workers,
+                    balance_teachers=False,
+                    penalize_after_10=False,
+                    polish_sec=0,
+                    custom_ctx=custom_ctx,
+                )
             strategy = 'relaxed-unit-fallback'
             last_events = events_relaxed
 

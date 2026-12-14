@@ -26,9 +26,53 @@ function toInt(val) {
  * Render a clean, self-contained Thai printable HTML timetable (print -> Save as PDF)
  * showing summary metadata, independent validation status, KPIs, and Group/Teacher/Room grids.
  */
-export function renderScheduleHtml({ schedule, enrichedRows, validation, analytics, view = 'all' }) {
+export function renderScheduleHtml({
+  schedule,
+  enrichedRows,
+  lookups = null,
+  activeFilter = null,
+  validation,
+  analytics,
+  view = 'all',
+}) {
   const tables = schedule.datasetSnapshot?.tables || {}
   const timeslots = tables.timeslot?.rows || []
+  const teacherMap = new Map(
+    (lookups?.teachers || tables.teacher?.rows || []).map((t) => [
+      String(t.teacher_id || '').trim(),
+      t,
+    ])
+  )
+  const allGroups = (lookups?.groups || tables.student_group?.rows || []).map((g) => {
+    const gid = String(g.group_id || '').trim()
+    const advisorId = String(g.advisor_id || g.advisor || '').trim()
+    const advisorName =
+      String(g.advisor_name || '').trim() ||
+      String(teacherMap.get(advisorId)?.teacher_name || '').trim()
+    return {
+      ...g,
+      group_id: gid,
+      advisor_id: advisorId,
+      advisor_name: advisorName,
+    }
+  })
+  const matchedSet = activeFilter?.matchedGroupIds
+    ? new Set(activeFilter.matchedGroupIds.map(String))
+    : null
+  const groupsToRender = matchedSet
+    ? allGroups.filter((g) => matchedSet.has(g.group_id))
+    : allGroups
+  const advisedByTeacher = new Map()
+  for (const g of allGroups) {
+    if (!g.advisor_id) continue
+    if (!advisedByTeacher.has(g.advisor_id)) advisedByTeacher.set(g.advisor_id, [])
+    advisedByTeacher.get(g.advisor_id).push(g)
+  }
+
+  const formatAdvisorLabel = (advisorId, advisorName) => {
+    if (!advisorId && !advisorName) return '-'
+    return advisorName ? `${advisorId} — ${advisorName}` : advisorId
+  }
 
   const daysPresent = [...new Set(timeslots.map((s) => String(s.day || '').trim()).filter(Boolean))]
   const days = daysPresent.sort((a, b) => {
@@ -95,14 +139,14 @@ export function renderScheduleHtml({ schedule, enrichedRows, validation, analyti
   const want = String(view || 'all').toLowerCase()
 
   if (want === 'all' || want === 'group') {
-    const groups = tables.student_group?.rows || []
-    const groupHtml = groups
+    const groupHtml = groupsToRender
       .map((g) => {
-        const gid = String(g.group_id || '').trim()
+        const gid = g.group_id
         const gRows = enrichedRows.filter((r) => r.group_id === gid)
+        const advisorText = formatAdvisorLabel(g.advisor_id, g.advisor_name)
         return renderGridTable(
           `ตารางเรียนกลุ่ม ${gid} — ${g.group_name || ''}`,
-          `จำนวนผู้เรียน ${g.student_count} คน · ครูที่ปรึกษา ${g.advisor} · รวม ${gRows.length} คาบ/สัปดาห์`,
+          `จำนวนผู้เรียน ${g.student_count} คน · ครูที่ปรึกษา ${advisorText} · รวม ${gRows.length} คาบ/สัปดาห์`,
           gRows,
           (r) =>
             `<div class="code">${esc(r.subject_id)}</div><div class="name">${esc(r.subject_name)}</div><div class="meta">${esc(r.teacher_id)} · ${esc(r.room_id)}</div>`
@@ -112,6 +156,41 @@ export function renderScheduleHtml({ schedule, enrichedRows, validation, analyti
     sections.push(`<h2 class="section-title">1. ตารางเรียนตามกลุ่มเรียน (Student Groups)</h2>${groupHtml}`)
   }
 
+  if (want === 'advisor') {
+    const byAdvisor = new Map()
+    for (const g of groupsToRender) {
+      const key = g.advisor_id || '(ไม่ระบุครูที่ปรึกษา)'
+      if (!byAdvisor.has(key)) {
+        byAdvisor.set(key, {
+          advisorId: g.advisor_id,
+          advisorName: g.advisor_name,
+          groups: [],
+        })
+      }
+      byAdvisor.get(key).groups.push(g)
+    }
+    const advisorHtml = [...byAdvisor.values()]
+      .sort((a, b) => a.advisorId.localeCompare(b.advisorId))
+      .map((bucket) => {
+        const heading = formatAdvisorLabel(bucket.advisorId, bucket.advisorName)
+        const cards = bucket.groups
+          .map((g) => {
+            const gRows = enrichedRows.filter((r) => r.group_id === g.group_id)
+            return renderGridTable(
+              `กลุ่ม ${g.group_id} — ${g.group_name || ''}`,
+              `จำนวนผู้เรียน ${g.student_count} คน · ครูที่ปรึกษา ${heading} · รวม ${gRows.length} คาบ/สัปดาห์`,
+              gRows,
+              (r) =>
+                `<div class="code">${esc(r.subject_id)}</div><div class="name">${esc(r.subject_name)}</div><div class="meta">${esc(r.teacher_id)} · ${esc(r.room_id)}</div>`
+            )
+          })
+          .join('')
+        return `<h3 class="advisor-group-heading">ครูที่ปรึกษา: ${esc(heading)} (${bucket.groups.length} กลุ่ม)</h3>${cards}`
+      })
+      .join('')
+    sections.push(`<h2 class="section-title">ตารางเรียนตามครูที่ปรึกษา (By Advisor)</h2>${advisorHtml}`)
+  }
+
   if (want === 'all' || want === 'teacher') {
     const teachers = tables.teacher?.rows || []
     const teacherHtml = teachers
@@ -119,9 +198,13 @@ export function renderScheduleHtml({ schedule, enrichedRows, validation, analyti
         const tid = String(t.teacher_id || '').trim()
         const tRows = enrichedRows.filter((r) => r.teacher_id === tid)
         if (tRows.length === 0) return ''
+        const advised = advisedByTeacher.get(tid) || []
+        const advisedSuffix = advised.length
+          ? ` · ครูที่ปรึกษากลุ่ม: ${advised.map((g) => g.group_id).join(', ')}`
+          : ''
         return renderGridTable(
           `ตารางสอน ${tid} — ${t.teacher_name || ''} (${t.role || ''})`,
-          `ภาระงานสอนรวม ${tRows.length} คาบ/สัปดาห์`,
+          `ภาระงานสอนรวม ${tRows.length} คาบ/สัปดาห์${advisedSuffix}`,
           tRows,
           (r) =>
             `<div class="code">${esc(r.subject_id)}</div><div class="name">${esc(r.subject_name)}</div><div class="meta">${esc(r.group_id)} · ${esc(r.room_id)}</div>`
@@ -185,7 +268,9 @@ export function renderScheduleHtml({ schedule, enrichedRows, validation, analyti
     table.rules th { background: #f3f4f6; }
     .ok { color: #166534; font-weight: 600; }
     .bad { color: #991b1b; font-weight: 600; }
-    .section-title { margin-top: 24px; border-bottom: 2px solid #1d4ed8; padding-bottom: 4px; color: #1e3a8a; }
+    .section-title { margin-top: 24px; border-bottom: 2px solid #059669; padding-bottom: 4px; color: #065f46; }
+    .advisor-group-heading { margin: 18px 0 6px; padding: 6px 10px; background: #ecfdf5; border-left: 4px solid #059669; color: #064e3b; font-size: 14px; }
+    .filter-banner { margin-bottom: 14px; padding: 8px 12px; border-radius: 8px; background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; font-weight: 600; font-size: 12px; }
     .timetable-block { margin-bottom: 22px; page-break-inside: avoid; }
     .timetable-block h3 { margin: 10px 0 2px; font-size: 15px; }
     .subtitle { color: #4b5563; font-size: 12px; margin-bottom: 6px; }
@@ -221,6 +306,11 @@ export function renderScheduleHtml({ schedule, enrichedRows, validation, analyti
     </div>
     <button class="btn-print no-print" onclick="window.print()">พิมพ์ / บันทึกเป็น PDF</button>
   </div>
+  ${
+    activeFilter?.advisorId
+      ? `<div class="filter-banner">กรองตามครูที่ปรึกษา: ${esc(formatAdvisorLabel(activeFilter.advisorId, activeFilter.advisorName))} (กลุ่มเรียน: ${esc((activeFilter.matchedGroupIds || []).join(', ') || '-')})</div>`
+      : ''
+  }
 
   <div class="summary-grid">
     <div class="card"><div class="label">คาบเรียนทั้งหมด</div><div class="val">${esc(enrichedRows.length)} คาบ</div></div>

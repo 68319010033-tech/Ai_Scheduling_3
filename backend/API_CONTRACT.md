@@ -137,3 +137,59 @@ cd backend
 npm run benchmark -- <path-to-DATA-folder>
 ```
 Compares OR-Tools CP-SAT vs Greedy Heuristic across Baseline, all 10 `A–E` pairs, and `All (A+B+C+D+E)` with independent validation counts and timing.
+
+---
+
+## 9. Guide Sample Files (`ไฟล์ที่ต้องเตรียม` Modal)
+
+### `GET /api/datasets/templates` (Public)
+Returns all 7 table schemas enriched with bilingual guide metadata for the frontend modal:
+- `templates[type]`: `{ type, fileName, titleTh, titleEn, descriptionTh, descriptionEn, columns, columnGuides[], sampleRows, rowCount, csv, downloadUrl, sampleDownloadUrl }`
+- Single CSV download: `GET /api/datasets/templates?type=teacher&format=csv`
+
+### `GET /api/datasets/samples` (Public)
+Returns a **complete, immediately importable & solvable 7-file sample dataset** (passes `H1–H8` + all `A–E` rules with 0 violations):
+- JSON pack: `{ name, descriptionTh, descriptionEn, tableTypes, files: [...], templates: { ... } }`
+- Single file JSON: `GET /api/datasets/samples?type=student_group`
+- Single file UTF-8 BOM CSV download: `GET /api/datasets/samples?type=student_group&format=csv`
+
+---
+
+## 10. Advisor Student-Group Filter & Advisor Exports
+
+### Dataset Advisor Lookups & Filter
+- `GET /api/datasets/:id` now includes `advisors` (`[{ teacher_id, advisor_id, teacher_name, advisor_name, role, group_ids, groups }]`) and `groupsWithAdvisor`.
+- `GET /api/datasets/:id/groups?advisorId=<id|name>` (alias `?advisor=`) filters student groups by advisor and returns `{ datasetId, version, activeFilter, advisors, groups }`.
+
+### Schedule Advisor Filter & Enriched Rows
+- `GET /api/schedules/:id` now enriches:
+  - every row in `rows[]` with `advisor_id` and `advisor_name`,
+  - `lookups.groups[]` with `advisor_id`, `advisor_name`, `advisor_role`,
+  - `lookups.advisors[]` with all advisors and their advised `group_ids` / `groups`.
+- Optional query filters: `GET /api/schedules/:id?advisorId=NT01` (alias `?advisor=`) and/or `?groupId=NG01` return filtered `rows` & `events` plus `activeFilter: { advisorId, advisorName, groupId, matchedGroupIds }`.
+
+### Advisor-Aware Exports (`GET /api/schedules/:id/export`)
+- `?format=html` shows **`ครูที่ปรึกษา <id> — <name>`** on every student group card, lists advised groups on teacher cards, supports `?view=advisor` (grouped by advisor), and supports `?advisorId=<id>` filtering with an active filter banner.
+- `?format=report` includes `advisors[]` (with `group_ids`, `groups`, `totalPeriods`), `groups[]` (with `advisor_name`), `customConstraints`, and `activeFilter`.
+- `?format=csv` keeps the strict 5-column AI60-03 header (`group_id,timeslot_id,subject_id,teacher_id,room_id`) by default; optionally accepts `?advisorId=<id>` (filter rows) and `?includeAdvisor=1` (adds `advisor_id,advisor_name` columns).
+
+---
+
+## 11. Custom Manual Constraints
+
+### Supported Types (`GET /api/rules` → `customConstraintTypes`)
+1. `teacher_unavailable`: `{ teacherId? , role? ('Leader'|'Teacher'), day ('Mon'..'Fri'), periods?: number[] }`
+2. `room_unavailable`: `{ roomId, day, periods?: number[] }`
+3. `group_unavailable`: `{ groupId, day, periods?: number[] }`
+4. `pin_slot`: `{ subjectId, groupId?, day?, startPeriod?, periods?, teacherId?, roomId? }`
+5. `max_periods_per_day`: `{ targetType ('group'|'teacher'), targetId, maxPeriods (0..12), day? }`
+
+### Dataset Constraint CRUD
+- `GET /api/datasets/:id/constraints` → `{ datasetId, version, customConstraints, supportedTypes }`
+- `POST /api/datasets/:id/constraints` → add constraint (`{ type, label?, enabled?, params, datasetVersion? }`)
+- `PUT /api/datasets/:id/constraints/:constraintId` → update or toggle (`{ enabled?, label?, params?, datasetVersion? }`)
+- `DELETE /api/datasets/:id/constraints/:constraintId` → delete constraint
+
+### Solving, Validation & Manual Editing
+- `POST /api/solve-jobs` automatically uses the dataset's enabled `customConstraints` (or overrides with inline `req.body.customConstraints`).
+- CP-SAT (`worker/solve.py`), the independent JS validator (`CUSTOM` rule entry), and drag-and-drop manual editing (`available-slots` + `edit`) all enforce active custom constraints consistently.

@@ -1,7 +1,7 @@
 import express from 'express'
 import { AppError } from '../lib/errors.js'
 import { normalizeRulesInput, ruleIdsToMap } from '../lib/rulesCatalog.js'
-import { rowsToCsv } from '../lib/datasetService.js'
+import { buildAdvisorsSummary, rowsToCsv } from '../lib/datasetService.js'
 import { computeScheduleAnalytics, validateScheduleRows } from '../lib/validator.js'
 import { applyScheduleEdit, findAvailableSlots } from '../lib/scheduleEditor.js'
 import { renderScheduleHtml } from '../lib/htmlExporter.js'
@@ -37,6 +37,7 @@ function summarizeSchedule(s) {
     rules: ruleIdsToMap(s.enabledRuleIds),
     enabledRuleIds: s.enabledRuleIds || [],
     enabledCodes: s.enabledCodes || [],
+    customConstraints: s.customConstraints || [],
     valid: Boolean(s.validation?.valid),
     totalViolations: s.validation?.totalViolations ?? 0,
     totalPeriods: s.rows?.length ?? 0,
@@ -47,17 +48,42 @@ function summarizeSchedule(s) {
   }
 }
 
-function enrichScheduleDetail(s) {
+function resolveAdvisorFilter(advisors, enrichedGroups, rawAdvisorId) {
+  const query = String(rawAdvisorId || '').trim()
+  if (!query) return null
+  const q = query.toLowerCase()
+  const exact = advisors.filter(
+    (a) => a.teacher_id.toLowerCase() === q || a.advisor_name.toLowerCase() === q
+  )
+  const matchedAdvisors =
+    exact.length > 0
+      ? exact
+      : advisors.filter((a) => a.advisor_name.toLowerCase().includes(q))
+  const matchedGroupIds = new Set(matchedAdvisors.flatMap((a) => a.group_ids))
+  // Also fallback to raw group advisor field in case advisor wasn't in teacher table
+  for (const g of enrichedGroups) {
+    if (g.advisor.toLowerCase() === q || g.advisor_name.toLowerCase().includes(q)) {
+      matchedGroupIds.add(g.group_id)
+    }
+  }
+  return {
+    advisorId: matchedAdvisors[0]?.teacher_id || query,
+    advisorName: matchedAdvisors[0]?.advisor_name || '',
+    matchedGroupIds: [...matchedGroupIds],
+  }
+}
+
+function enrichScheduleDetail(s, filters = {}) {
   const tables = s.datasetSnapshot?.tables || {}
+  const decisions = s.datasetSnapshot?.decisions || {}
+  const { advisors, enrichedGroups } = buildAdvisorsSummary(tables, decisions)
   const teacherMap = new Map(
     (tables.teacher?.rows || []).map((t) => [String(t.teacher_id || '').trim(), t])
   )
   const roomMap = new Map(
     (tables.room?.rows || []).map((r) => [String(r.room_id || '').trim(), r])
   )
-  const groupMap = new Map(
-    (tables.student_group?.rows || []).map((g) => [String(g.group_id || '').trim(), g])
-  )
+  const groupMap = new Map(enrichedGroups.map((g) => [String(g.group_id || '').trim(), g]))
   const subjectMap = new Map(
     (tables.subject?.rows || []).map((sb) => [String(sb.subject_id || '').trim(), sb])
   )
@@ -65,7 +91,7 @@ function enrichScheduleDetail(s) {
     (tables.timeslot?.rows || []).map((ts) => [String(ts.timeslot_id || '').trim(), ts])
   )
 
-  const enrichedRows = (s.rows || []).map((r) => {
+  const allEnrichedRows = (s.rows || []).map((r) => {
     const t = teacherMap.get(String(r.teacher_id))
     const rm = roomMap.get(String(r.room_id))
     const g = groupMap.get(String(r.group_id))
@@ -83,6 +109,8 @@ function enrichScheduleDetail(s) {
       start: ts?.start || '',
       end: ts?.end || '',
       group_name: g?.group_name || '',
+      advisor_id: g?.advisor || '',
+      advisor_name: g?.advisor_name || '',
       subject_name: sb?.subject_name || '',
       teacher_name: t?.teacher_name || '',
       teacher_role: t?.role || '',
@@ -91,10 +119,41 @@ function enrichScheduleDetail(s) {
     }
   })
 
+  const advisorFilter = resolveAdvisorFilter(advisors, enrichedGroups, filters.advisorId)
+  const groupFilter = String(filters.groupId || '').trim()
+
+  let allowedGroups = null
+  if (advisorFilter) {
+    allowedGroups = new Set(advisorFilter.matchedGroupIds)
+  }
+  if (groupFilter) {
+    allowedGroups = allowedGroups
+      ? new Set([...allowedGroups].filter((id) => id === groupFilter))
+      : new Set([groupFilter])
+  }
+
+  const filteredRows = allowedGroups
+    ? allEnrichedRows.filter((r) => allowedGroups.has(r.group_id))
+    : allEnrichedRows
+  const filteredEvents = allowedGroups
+    ? (s.events || []).filter((ev) => allowedGroups.has(String(ev.group_id)))
+    : s.events || []
+
+  const activeFilter =
+    advisorFilter || groupFilter
+      ? {
+          advisorId: advisorFilter?.advisorId || null,
+          advisorName: advisorFilter?.advisorName || null,
+          groupId: groupFilter || null,
+          matchedGroupIds: allowedGroups ? [...allowedGroups] : [],
+        }
+      : null
+
   return {
     ...summarizeSchedule(s),
-    events: s.events || [],
-    rows: enrichedRows,
+    activeFilter,
+    events: filteredEvents,
+    rows: filteredRows,
     notices: s.notices || [],
     softMetrics: s.softMetrics || null,
     validation: s.validation,
@@ -102,7 +161,8 @@ function enrichScheduleDetail(s) {
     lookups: {
       teachers: tables.teacher?.rows || [],
       rooms: tables.room?.rows || [],
-      groups: tables.student_group?.rows || [],
+      groups: enrichedGroups,
+      advisors,
       subjects: tables.subject?.rows || [],
       timeslots: tables.timeslot?.rows || [],
     },
@@ -133,7 +193,12 @@ export function createSchedulesRouter({ config, store, requireAuth }) {
     try {
       const schedule = await store.get('schedules', req.params.id)
       assertOwner(schedule, req.user.id)
-      return res.json(enrichScheduleDetail(schedule))
+      return res.json(
+        enrichScheduleDetail(schedule, {
+          advisorId: req.query.advisorId ?? req.query.advisor,
+          groupId: req.query.groupId ?? req.query.group,
+        })
+      )
     } catch (err) {
       return next(err)
     }
@@ -160,6 +225,7 @@ export function createSchedulesRouter({ config, store, requireAuth }) {
         tables: schedule.datasetSnapshot?.tables,
         decisions: schedule.datasetSnapshot?.decisions,
         rulesMap,
+        customConstraints: schedule.customConstraints || [],
         rows: schedule.rows || [],
       })
 
@@ -217,26 +283,40 @@ export function createSchedulesRouter({ config, store, requireAuth }) {
       assertOwner(schedule, req.user.id)
 
       const format = String(req.query.format || 'csv').trim().toLowerCase()
+      const advisorId = req.query.advisorId ?? req.query.advisor
+      const groupId = req.query.groupId ?? req.query.group
+      const includeAdvisor =
+        String(req.query.includeAdvisor || '').trim().toLowerCase() === '1' ||
+        String(req.query.includeAdvisor || '').trim().toLowerCase() === 'true'
       const rulesMap = ruleIdsToMap(schedule.enabledRuleIds)
 
-      // Always run independent validation before export
+      // Always run independent validation before export (on full schedule)
       const validation = validateScheduleRows({
         tables: schedule.datasetSnapshot?.tables,
         decisions: schedule.datasetSnapshot?.decisions,
         rulesMap,
+        customConstraints: schedule.customConstraints || [],
         rows: schedule.rows || [],
       })
 
+      const detail = enrichScheduleDetail(schedule, { advisorId, groupId })
+
       if (format === 'csv') {
-        const csvRows = (schedule.rows || []).map((r) => ({
+        const columns = includeAdvisor
+          ? [...OUTPUT_CSV_COLUMNS, 'advisor_id', 'advisor_name']
+          : OUTPUT_CSV_COLUMNS
+        const csvRows = detail.rows.map((r) => ({
           group_id: String(r.group_id),
           timeslot_id: String(r.timeslot_id),
           subject_id: String(r.subject_id),
           teacher_id: String(r.teacher_id),
           room_id: String(r.room_id),
+          ...(includeAdvisor
+            ? { advisor_id: String(r.advisor_id || ''), advisor_name: String(r.advisor_name || '') }
+            : {}),
         }))
-        // Exact 5-column header required by AI60-03 output_template.csv (UTF-8 without extra columns)
-        const csv = rowsToCsv(OUTPUT_CSV_COLUMNS, csvRows, false)
+        // Exact 5-column header required by AI60-03 output_template.csv by default
+        const csv = rowsToCsv(columns, csvRows, includeAdvisor)
         res.setHeader('Content-Type', 'text/csv; charset=utf-8')
         res.setHeader('Content-Disposition', 'attachment; filename="output.csv"')
         res.setHeader('X-Schedule-Valid', String(validation.valid))
@@ -250,6 +330,10 @@ export function createSchedulesRouter({ config, store, requireAuth }) {
             tables: schedule.datasetSnapshot?.tables,
             rows: schedule.rows || [],
           })
+        const advisorsReport = (detail.lookups.advisors || []).map((adv) => ({
+          ...adv,
+          totalPeriods: detail.rows.filter((r) => adv.group_ids.includes(r.group_id)).length,
+        }))
         return res.json({
           scheduleId: schedule.id,
           name: schedule.name,
@@ -264,6 +348,10 @@ export function createSchedulesRouter({ config, store, requireAuth }) {
           rules: rulesMap,
           enabledRuleIds: schedule.enabledRuleIds || [],
           enabledCodes: schedule.enabledCodes || [],
+          customConstraints: schedule.customConstraints || [],
+          activeFilter: detail.activeFilter,
+          advisors: advisorsReport,
+          groups: detail.lookups.groups,
           notices: schedule.notices || [],
           softMetrics: schedule.softMetrics || null,
           validation,
@@ -279,10 +367,11 @@ export function createSchedulesRouter({ config, store, requireAuth }) {
             tables: schedule.datasetSnapshot?.tables,
             rows: schedule.rows || [],
           })
-        const detail = enrichScheduleDetail(schedule)
         const html = renderScheduleHtml({
           schedule,
           enrichedRows: detail.rows,
+          lookups: detail.lookups,
+          activeFilter: detail.activeFilter,
           validation,
           analytics,
           view: req.query.view || 'all',
@@ -397,6 +486,7 @@ export function createSchedulesRouter({ config, store, requireAuth }) {
         tables: schedule.datasetSnapshot?.tables,
         decisions: schedule.datasetSnapshot?.decisions,
         rulesMap,
+        customConstraints: schedule.customConstraints || [],
         rows: previous.rows || [],
       })
       const analytics = computeScheduleAnalytics({

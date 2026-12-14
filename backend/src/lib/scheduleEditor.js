@@ -340,6 +340,7 @@ export function findAvailableSlots({ schedule, blockId, requestedLength, teacher
       tables,
       decisions,
       rulesMap,
+      customConstraints: schedule.customConstraints || [],
       rows: candidateRows,
     })
 
@@ -619,6 +620,7 @@ export function applyScheduleEdit({ schedule, payload }) {
     tables,
     decisions,
     rulesMap,
+    customConstraints: schedule.customConstraints || [],
     rows,
   })
   const analytics = computeScheduleAnalytics({ tables, rows })
